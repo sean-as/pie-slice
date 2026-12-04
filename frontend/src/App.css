@@ -839,11 +839,19 @@ ul.list {
   white-space: nowrap;
 }
 
-@media (max-width: 640px) {
+.ledger-sort-select {
+  display: none;
+}
+
+/* Tablet: drop the two least important columns. */
+@media (max-width: 860px) {
   .col-optional {
     display: none;
   }
+}
 
+/* Phone: each row becomes a two-line card instead of a squeezed table. */
+@media (max-width: 640px) {
   .ledger-card {
     padding: 1rem;
     border-radius: 12px;
@@ -855,6 +863,118 @@ ul.list {
 
   .ledger-search {
     flex-basis: 100%;
+  }
+
+  .ledger-sort-select {
+    display: block;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .ledger-sort-select select {
+    width: 100%;
+    height: 2.5rem;
+    padding: 0 0.5rem;
+    border: 1px solid #dfe2ea;
+    border-radius: 10px;
+    background: #fff;
+    font: inherit;
+  }
+
+  .ledger-table,
+  .ledger-table tbody,
+  .ledger-table tfoot,
+  .ledger-table tfoot tr {
+    display: block;
+  }
+
+  .ledger-table thead {
+    display: none;
+  }
+
+  .ledger-table .ledger-row {
+    display: grid;
+    grid-template-columns: auto auto 1fr auto;
+    grid-template-areas:
+      "desc desc desc amount"
+      "date payer cat actions";
+    align-items: center;
+    gap: 0.35rem 0.75rem;
+    padding: 0.85rem 0.25rem;
+    border-bottom: 1px solid #eceef3;
+  }
+
+  .ledger-table .ledger-row td {
+    display: block;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    background: none;
+  }
+
+  .ledger-table .ledger-row:hover td {
+    background: none;
+  }
+
+  .ledger-table .cell-description {
+    grid-area: desc;
+    font-weight: 500;
+  }
+
+  .ledger-table .cell-amount {
+    grid-area: amount;
+    text-align: right;
+  }
+
+  .ledger-table .cell-date {
+    grid-area: date;
+    color: #6b7280;
+    font-size: 0.85rem;
+  }
+
+  .ledger-table .cell-payer {
+    grid-area: payer;
+    color: #6b7280;
+    font-size: 0.85rem;
+  }
+
+  .ledger-table .cell-category {
+    grid-area: cat;
+    display: block;
+  }
+
+  .ledger-table .col-actions {
+    grid-area: actions;
+  }
+
+  .ledger-table .col-share {
+    display: none;
+  }
+
+  .ledger-table .settlement-row {
+    background: #f8f9ff;
+  }
+
+  .ledger-table tfoot tr {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.85rem 0.25rem;
+  }
+
+  .ledger-table tfoot th,
+  .ledger-table tfoot td {
+    display: block;
+    padding: 0;
+  }
+
+  .ledger-table tfoot td:empty {
+    display: none;
+  }
+
+  .pager-step,
+  .pager-page {
+    min-width: 2.25rem;
+    height: 2.25rem;
   }
 }
 

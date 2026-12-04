@@ -9,6 +9,16 @@ import { pageOf, pageWindow } from "../domain/pagination";
 
 const PAGE_SIZE = 10;
 
+/** Sort choices for the phone layout, where the column headers are hidden. */
+const SORT_CHOICES: { label: string; key: SortKey; dir: SortDir }[] = [
+  { label: "Newest first", key: "date", dir: "desc" },
+  { label: "Oldest first", key: "date", dir: "asc" },
+  { label: "Amount: high to low", key: "amount", dir: "desc" },
+  { label: "Amount: low to high", key: "amount", dir: "asc" },
+  { label: "Description A–Z", key: "description", dir: "asc" },
+  { label: "Paid by A–Z", key: "payer", dir: "asc" },
+];
+
 const icon = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
 
 function SearchIcon() {
@@ -254,16 +264,16 @@ export function LedgerTable({
 
   function settlementRow(s: Settlement) {
     return (
-      <tr key={`s-${s.id}`} className="settlement-row">
-        <td>{s.date}</td>
-        <td>
+      <tr key={`s-${s.id}`} className="ledger-row settlement-row">
+        <td className="cell-date">{s.date}</td>
+        <td className="cell-description">
           {names.get(s.fromMemberId) ?? "Unknown"} paid {names.get(s.toMemberId) ?? "Unknown"}{" "}
           <span className="pill pill-settlement">Settlement{s.method ? ` · ${s.method}` : ""}</span>
         </td>
-        <td className="col-optional" />
-        <td>{names.get(s.fromMemberId) ?? "Unknown"}</td>
-        <td>{formatCents(s.amountCents)}</td>
-        <td className="col-optional">—</td>
+        <td className="col-optional cell-category" />
+        <td className="cell-payer">{names.get(s.fromMemberId) ?? "Unknown"}</td>
+        <td className="cell-amount">{formatCents(s.amountCents)}</td>
+        <td className="col-optional col-share">—</td>
         <td className="col-actions">
           {s.createdByUserId === currentUserId && (
             <button type="button" className="icon-button danger" aria-label="Remove settlement" onClick={() => onDeleteSettlement(s.id)}>
@@ -294,6 +304,27 @@ export function LedgerTable({
             }}
             placeholder="Search"
           />
+        </label>
+        <label className="ledger-sort-select">
+          <span className="visually-hidden">Sort by</span>
+          <select
+            value={SORT_CHOICES.findIndex((c) => c.key === sortKey && c.dir === sortDir)}
+            onChange={(e) => {
+              const choice = SORT_CHOICES[Number(e.target.value)];
+              setSortKey(choice.key);
+              setSortDir(choice.dir);
+              setPage(1);
+            }}
+          >
+            {SORT_CHOICES.findIndex((c) => c.key === sortKey && c.dir === sortDir) === -1 && (
+              <option value={-1}>Custom order</option>
+            )}
+            {SORT_CHOICES.map((c, i) => (
+              <option key={c.label} value={i}>
+                {c.label}
+              </option>
+            ))}
+          </select>
         </label>
         {action}
       </div>
@@ -349,8 +380,8 @@ export function LedgerTable({
                   ? e.splits.filter((s) => s.memberId === myMemberId).reduce((t, s) => t + s.amountCents, 0)
                   : 0;
                 return (
-                  <tr key={`e-${e.id}`}>
-                    {cell(e, "date", e.date, "date", mine)}
+                  <tr key={`e-${e.id}`} className="ledger-row">
+                    {cell(e, "date", e.date, "date", mine, "cell-date")}
                     {cell(
                       e,
                       "description",
@@ -362,12 +393,13 @@ export function LedgerTable({
                         e.description
                       ),
                       "description",
-                      mine
+                      mine,
+                      "cell-description"
                     )}
-                    {cell(e, "category", e.category ? <span className="pill">{e.category}</span> : "", "category", mine, "col-optional")}
-                    {cell(e, "payerId", names.get(e.payerId) ?? "Unknown", "payer", mine)}
-                    {cell(e, "amountCents", formatCents(e.amountCents), "amount", mine)}
-                    <td className="col-optional">{myMemberId ? formatCents(share) : "—"}</td>
+                    {cell(e, "category", e.category ? <span className="pill">{e.category}</span> : "", "category", mine, "col-optional cell-category")}
+                    {cell(e, "payerId", names.get(e.payerId) ?? "Unknown", "payer", mine, "cell-payer")}
+                    {cell(e, "amountCents", formatCents(e.amountCents), "amount", mine, "cell-amount")}
+                    <td className="col-optional col-share">{myMemberId ? formatCents(share) : "—"}</td>
                     <td className="col-actions">
                       {mine && (
                         <>
