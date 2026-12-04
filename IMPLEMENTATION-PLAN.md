@@ -414,6 +414,145 @@ an invite code or disable signup once the founding users have accounts.
 6. `deploy.yml`, first deploy, smoke test.
 7. Backups + restore test.
 
+## Improvements
+
+### Category picker on the expense form
+Today `ExpenseForm.tsx` has a free-text "Category (optional)" input, so
+"Groceries", "groceries " and "Grocery" become separate slices in the
+spending charts. Replace it with a dropdown of the group's existing
+categories plus a way to add a new one.
+
+- **Options:** distinct non-empty categories already used by the group's
+  expenses (including imported ones), de-duplicated case-insensitively
+  (keep the most common spelling), sorted alphabetically. First entry is
+  "No category", last is "+ New category…".
+- **New category:** choosing the last entry reveals a text input (trimmed,
+  max 100 chars, matching `models.py`). On save it is sent as the normal
+  `category` string; it appears in the dropdown from then on because options
+  are derived from expenses. No new table, no migration.
+- **Editing:** preselect the expense's current category. If it is not in the
+  list (e.g. case variant), still show it.
+- **Backend:** no API change required. Optional hardening: on create/update,
+  if the trimmed category matches an existing one case-insensitively, store
+  the existing spelling so variants cannot split a slice.
+- **Frontend source of options:** derive from the group's loaded expenses
+  (as `categoryMonths.ts` already does); add a small helper in
+  `domain/` with unit tests (dedupe, sort, empty handling).
+- **Tests:** form test for pick-existing, add-new, no-category, and edit
+  with an out-of-list value.
+- **Out of scope:** renaming or merging categories, per-group category
+  management page, category colors changes.
+
+### Transactions popup on the spending page
+On `SpendingPage.tsx`, clicking a category row currently expands a per-member
+Paid/Owes table (`openCategory`) but never shows the expenses behind the
+number. Add a modal listing the transactions that make up that category for
+the selected period.
+
+- **Trigger:** keep the row expand for the member breakdown; add a "View
+  transactions" button inside it (or make the row open the modal and move
+  the member table into it). Clicking a chart segment for a category could
+  open the same modal later.
+- **Contents:** expenses in the selected month (or year, in by-year view)
+  whose category matches, compared with the same trim+lowercase key the
+  chart uses. Columns: date, description/merchant, payer, amount; newest
+  first; total at the bottom matching the row total. Uncategorized rows use
+  the same bucket label the page already shows.
+- **Data:** filter the expenses the page already holds; no new endpoint.
+  Put the filter in `domain/categoryMonths.ts` next to the grouping so both
+  agree on bucketing, with unit tests (case/whitespace variants, month vs
+  year, uncategorized).
+- **Behavior:** accessible dialog (focus trap, Esc and backdrop close,
+  returns focus to the trigger), scrolls internally on small screens.
+  Rows link to or open the existing expense edit view if one exists.
+- **Tests:** popup total equals the row total; opens and closes by keyboard.
+
+**Also by merchant, not just category.** Add a category/merchant toggle on
+the spending page so the same breakdown and popup work grouped by merchant.
+
+- **No merchant field exists.** Expenses only have a description; "merchant"
+  is `normalize_merchant(description)` in `backend/app/csv_import.py`
+  (case and whitespace only). Port the same rule to the frontend (or expose
+  it) so grouping matches what import dedupe and "remembered merchants" use.
+  Display the most common raw spelling per group.
+- **Reuse:** generalize the grouping in `domain/categoryMonths.ts` to take a
+  key function (category or merchant); the popup filter uses the same key.
+- **Chart:** the stacked chart stays category-only (merchants are too many
+  for colors); merchant view is the list + popup, top N by amount with the
+  rest rolled into "Other".
+- **Tests:** merchant variants ("STARBUCKS  #12" vs "starbucks #12") group
+  together; popup total equals the row total in both modes.
+
+### Recurring expenses
+Rent, subscriptions and utilities are re-entered by hand every month. Let a
+user mark an expense as recurring, or create a recurring one from scratch.
+
+- **Model:** new `recurring_expenses` table (migration `0002`): group,
+  description, amount, payer, split method plus its per-member splits,
+  category, `frequency` (weekly / monthly / yearly), `start_date`,
+  optional `end_date`, `next_due`, `created_by_user_id`, `active`. It is a
+  template; each occurrence is a normal row in `expenses`, so balances,
+  charts and CSV views need no change. Add a nullable
+  `expenses.recurring_id` so occurrences can be traced and bulk-managed.
+- **"Make this recurring":** on an existing expense, a button that copies
+  its fields into a template with `next_due` one period after its date.
+- **Generation:** an in-process check at startup and once an hour (single
+  worker, so no locking across processes) creates every occurrence with
+  `next_due <= today`, then advances `next_due`. Catch up missed periods
+  after downtime, capped (e.g. 12) so a stale template cannot flood a group.
+  Make it idempotent: unique `(recurring_id, date)` on expenses, so a retry
+  or restart cannot double-create.
+- **Month ends:** a monthly template on the 31st clamps to the last day of
+  shorter months and keeps the original day for later months.
+- **Static vs variable:** v1 is a fixed amount. Varying bills (electric)
+  are a follow-up: generate the occurrence flagged "needs amount" instead.
+- **Members:** if a template's payer or split member has been removed from
+  the group, skip generation and mark the template needing attention rather
+  than creating a bad expense.
+- **Permissions:** group members can view templates; only the creator
+  edits or deletes, like expenses. Route sweep test in
+  `test_group_isolation.py` must cover the new routes.
+- **UI:** a "Recurring" list per group (pause, edit, delete, next due
+  date). Deleting a template keeps already generated expenses. Editing it
+  affects future occurrences only. Generated rows show a recurring badge.
+- **Tests:** clamp to month end, catch-up cap, idempotent re-run, removed
+  member, pause/resume, isolation, and a backup/restore with templates.
+
+### Expenses as an editable table
+The group ledger is a list of cards (`GroupPage.tsx`, one `<li class="card">`
+per entry, with an inline `ExpenseForm` swapped in while editing). Expenses
+are tabular data, so show the ledger as a table that scans, sorts and edits
+faster.
+
+- **Columns:** date, description, category, payer, amount, your share, and a
+  "⋯" actions cell. Settlements stay in the same date-ordered table as
+  distinct rows (labelled "Settlement", no category, delete-only), as in the
+  ledger layout above.
+- **Click to edit:** clicking a cell makes the row editable in place
+  (description, category, amount, date, payer as inputs; category uses the
+  dropdown from the category picker item). Enter or blur saves, Esc cancels,
+  Tab moves to the next cell. Changing the amount or payer on a non-equal
+  split needs the full split editor, so those rows open the existing
+  `ExpenseForm` in an expanded row instead of editing inline.
+- **Keep what exists:** creator-only edit/delete, enforced server-side. For
+  other members the cells are read-only and show no edit affordance. One
+  row in edit mode at a time; show the server's validation error on the row.
+- **Sort and filter:** click a header to sort (default date, newest first,
+  ties by creation time); filter box by description/category; optional
+  month filter. Sorting is client-side on the loaded list.
+- **Totals:** a footer row shows the visible total, so it can cross-check
+  with the spending page.
+- **Mobile:** below ~640px collapse to a compact two-line row (description
+  and amount on top, date, payer and category beneath) with tap-to-edit
+  opening the full form. No horizontal page scroll.
+- **Accessibility:** real `<table>` markup with `scope` headers, sortable
+  headers as buttons with `aria-sort`, edit cells reachable by keyboard.
+- **No backend change:** uses the existing update endpoint. Send only the
+  changed fields if the API allows it; otherwise send the full expense.
+- **Tests:** inline edit saves and updates balances; Esc discards; other
+  users' rows are not editable; sort order and ties; filter; footer total
+  matches the spending page; settlement rows are not editable.
+
 ## Decisions taken
 
 Recorded in the spec's "Decided since" section: bcrypt + bearer token in
