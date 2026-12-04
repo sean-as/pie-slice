@@ -982,6 +982,12 @@ ul.list {
   padding: 1rem;
 }
 
+/* index.css zeroes every margin, which would pin a <dialog> to the top-left; auto centres it. */
+.modal,
+.txn-dialog {
+  margin: auto;
+}
+
 .modal {
   width: min(560px, calc(100vw - 2rem));
   max-height: calc(100vh - 3rem);
