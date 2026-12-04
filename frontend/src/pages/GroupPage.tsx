@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import type { BalancesResult, Expense, Group, Settlement } from "../domain/types";
-import { formatCents } from "../domain/money";
 import { expenseService } from "../services";
 import { ExpenseForm } from "../components/ExpenseForm";
 import { mergeLedger } from "../domain/ledger";
 import { categoryOptions } from "../domain/categoryMonths";
 import { BalancesView } from "../components/BalancesView";
-import { ActionsMenu } from "../components/ActionsMenu";
+import { LedgerTable } from "../components/LedgerTable";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 
 export function GroupPage() {
@@ -56,7 +55,6 @@ export function GroupPage() {
     );
   }
 
-  const nameById = new Map(group.members.map((m) => [m.id, m.displayName]));
 
   async function handleDeleteExpense(expenseId: string) {
     if (!groupId) return;
@@ -109,69 +107,33 @@ export function GroupPage() {
           + Add expense
         </Link>
       </div>
-      <ul className="list">
-        {ledger.length === 0 && <p className="meta">No expenses yet.</p>}
-        {ledger.map((entry) => {
-          if (entry.kind === "settlement") {
-            const s = entry.settlement;
-            return (
-              <li key={`s-${s.id}`} className="card">
-                <span>
-                  <span className="meta">Settlement · </span>
-                  {nameById.get(s.fromMemberId) ?? "Unknown"} paid {nameById.get(s.toMemberId) ?? "Unknown"}{" "}
-                  {formatCents(s.amountCents)}
-                  <br />
-                  <span className="meta">
-                    {s.date}
-                    {s.method ? ` · ${s.method}` : ""} · logged by{" "}
-                    {s.createdByUserId === user.id ? "you" : "someone else"}
-                  </span>
-                </span>
-                {s.createdByUserId === user.id && (
-                  <button type="button" className="secondary" onClick={() => handleDeleteSettlement(s.id)}>
-                    Remove
-                  </button>
-                )}
-              </li>
-            );
-          }
-
-          const exp = entry.expense;
-          return editingExpenseId === exp.id ? (
-            <li key={`e-${exp.id}`}>
-              <ExpenseForm
-                members={group.members}
-                categories={categoryOptions(expenses)}
-                initial={exp}
-                onCancel={() => setEditingExpenseId(null)}
-                onSubmit={async (input) => {
-                  await expenseService.updateExpense(groupId!, exp.id, input);
-                  setEditingExpenseId(null);
-                  await refresh();
-                }}
-              />
-            </li>
-          ) : (
-            <li key={`e-${exp.id}`} className="card">
-              <span>
-                {exp.description} — {formatCents(exp.amountCents)}
-                <br />
-                <span className="meta">
-                  paid by {nameById.get(exp.payerId) ?? "Unknown"} on {exp.date}
-                  {exp.category && ` · ${exp.category}`} · logged by{" "}
-                  {exp.createdByUserId === user.id ? "you" : "someone else"}
-                </span>
-              </span>
-              {exp.createdByUserId === user.id && (
-                <ActionsMenu
-                  onEdit={() => setEditingExpenseId(exp.id)}
-                  onDelete={() => handleDeleteExpense(exp.id)}
-                />
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <LedgerTable
+        entries={ledger}
+        members={group.members}
+        currentUserId={user.id}
+        categories={categoryOptions(expenses)}
+        formExpenseId={editingExpenseId}
+        renderForm={(exp) => (
+          <ExpenseForm
+            members={group.members}
+            categories={categoryOptions(expenses)}
+            initial={exp}
+            onCancel={() => setEditingExpenseId(null)}
+            onSubmit={async (input) => {
+              await expenseService.updateExpense(groupId!, exp.id, input);
+              setEditingExpenseId(null);
+              await refresh();
+            }}
+          />
+        )}
+        onSave={async (expenseId, input) => {
+          await expenseService.updateExpense(groupId!, expenseId, input);
+          await refresh();
+        }}
+        onOpenForm={setEditingExpenseId}
+        onDeleteExpense={handleDeleteExpense}
+        onDeleteSettlement={handleDeleteSettlement}
+      />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import type { Expense } from "./types";
+import { normalizeMerchant } from "./csvImport";
 
 export const UNCATEGORISED = "Uncategorised";
 
@@ -8,7 +9,15 @@ export type MemberCategoryAmounts = {
   owedCents: number;
 };
 
+/** What spending is bucketed by: the category field, or the normalized description ("merchant"). */
+export type GroupBy = "category" | "merchant";
+
+export const UNKNOWN_MERCHANT = "Unknown";
+
 export type CategoryTotal = {
+  /** Case/whitespace-folded identity of the bucket; pass to transactionsFor. */
+  key: string;
+  /** Display name (for merchants, the spelling seen first). */
   category: string;
   totalCents: number;
   members: MemberCategoryAmounts[];
@@ -25,6 +34,15 @@ function categoryKey(category: string | null | undefined): string {
   return (category ?? "").trim().toLowerCase();
 }
 
+function bucketOf(expense: Expense, groupBy: GroupBy): { key: string; label: string } {
+  if (groupBy === "merchant") {
+    const key = normalizeMerchant(expense.description);
+    return { key, label: key === "" ? UNKNOWN_MERCHANT : expense.description.trim().replace(/\s+/g, " ") };
+  }
+  const key = categoryKey(expense.category);
+  return { key, label: key === "" ? UNCATEGORISED : (expense.category ?? "").trim() };
+}
+
 /**
  * Spending per category per month, derived from expenses only — settlements
  * carry no category and never count. Category matching ignores case and
@@ -34,8 +52,8 @@ function categoryKey(category: string | null | undefined): string {
  *
  * Months are newest first; categories within a month by size, largest first.
  */
-export function categoryByMonth(expenses: Expense[]): MonthBreakdown[] {
-  return categoryByPeriod(expenses, 7);
+export function categoryByMonth(expenses: Expense[], groupBy: GroupBy = "category"): MonthBreakdown[] {
+  return categoryByPeriod(expenses, 7, groupBy);
 }
 
 /**
@@ -43,8 +61,8 @@ export function categoryByMonth(expenses: Expense[]): MonthBreakdown[] {
  * first. A year is whatever expenses exist in it — callers decide whether
  * to present the current one as year-to-date.
  */
-export function categoryByYear(expenses: Expense[]): MonthBreakdown[] {
-  return categoryByPeriod(expenses, 4);
+export function categoryByYear(expenses: Expense[], groupBy: GroupBy = "category"): MonthBreakdown[] {
+  return categoryByPeriod(expenses, 4, groupBy);
 }
 
 /** Total of expenses in `year` dated on or before `monthDay` ("MM-DD"). */
@@ -54,19 +72,24 @@ export function totalThrough(expenses: Expense[], year: string, monthDay: string
     .reduce((sum, e) => sum + e.amountCents, 0);
 }
 
-function categoryByPeriod(expenses: Expense[], keyLength: number): MonthBreakdown[] {
-  type Bucket = { label: string; totalCents: number; members: Map<string, MemberCategoryAmounts> };
+function categoryByPeriod(expenses: Expense[], keyLength: number, groupBy: GroupBy): MonthBreakdown[] {
+  type Bucket = {
+    label: string;
+    spellings: Map<string, number>;
+    totalCents: number;
+    members: Map<string, MemberCategoryAmounts>;
+  };
   const months = new Map<string, Map<string, Bucket>>();
 
   for (const expense of expenses) {
     const month = expense.date.slice(0, keyLength);
-    const key = categoryKey(expense.category);
-    const label = key === "" ? UNCATEGORISED : (expense.category ?? "").trim();
+    const { key, label } = bucketOf(expense, groupBy);
 
     const buckets = months.get(month) ?? new Map<string, Bucket>();
     months.set(month, buckets);
-    const bucket = buckets.get(key) ?? { label, totalCents: 0, members: new Map() };
+    const bucket = buckets.get(key) ?? { label, spellings: new Map(), totalCents: 0, members: new Map() };
     buckets.set(key, bucket);
+    bucket.spellings.set(label, (bucket.spellings.get(label) ?? 0) + 1);
 
     bucket.totalCents += expense.amountCents;
     const forMember = (memberId: string) => {
@@ -81,8 +104,8 @@ function categoryByPeriod(expenses: Expense[], keyLength: number): MonthBreakdow
   return [...months.entries()]
     .sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0))
     .map(([month, buckets]) => {
-      const categories: CategoryTotal[] = [...buckets.values()]
-        .map((b) => ({ category: b.label, totalCents: b.totalCents, members: [...b.members.values()] }))
+      const categories: CategoryTotal[] = [...buckets.entries()]
+        .map(([key, b]) => ({ key, category: groupBy === "merchant" ? mostCommon(b.spellings) : b.label, totalCents: b.totalCents, members: [...b.members.values()] }))
         .sort((a, b) => b.totalCents - a.totalCents || a.category.localeCompare(b.category));
       return { month, totalCents: categories.reduce((sum, c) => sum + c.totalCents, 0), categories };
     });
@@ -134,4 +157,30 @@ export function resolveCategory(typed: string, existing: string[]): string | nul
   const trimmed = typed.trim();
   if (!trimmed) return null;
   return existing.find((c) => c.toLowerCase() === trimmed.toLowerCase()) ?? trimmed;
+}
+
+/**
+ * The expenses behind one bucket of the spending breakdown: those dated in
+ * `period` ("YYYY" or "YYYY-MM") whose bucket key equals `key`. Newest
+ * first; same-day ties keep list order. Uses the same bucketing as
+ * categoryByMonth/Year, so the rows always sum to the bucket's total.
+ */
+export function transactionsFor(expenses: Expense[], groupBy: GroupBy, period: string, key: string): Expense[] {
+  return expenses
+    .filter((e) => e.date.startsWith(period) && bucketOf(e, groupBy).key === key)
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => (a.e.date < b.e.date ? 1 : a.e.date > b.e.date ? -1 : a.i - b.i))
+    .map(({ e }) => e);
+}
+
+function mostCommon(counts: Map<string, number>): string {
+  let best = "";
+  let bestCount = 0;
+  for (const [name, count] of counts) {
+    if (count > bestCount) {
+      best = name;
+      bestCount = count;
+    }
+  }
+  return best;
 }

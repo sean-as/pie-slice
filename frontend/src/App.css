@@ -490,3 +490,134 @@ ul.list {
   border-radius: 2px;
   vertical-align: -1px;
 }
+
+.txn-dialog {
+  width: min(640px, calc(100vw - 2rem));
+  max-height: calc(100vh - 4rem);
+  padding: 0;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+}
+
+.txn-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.txn-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.txn-head h2 {
+  margin: 0;
+}
+
+.txn-scroll {
+  max-height: calc(100vh - 12rem);
+  overflow: auto;
+}
+
+.txn-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.txn-table th,
+.txn-table td {
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid #eee;
+}
+
+.txn-table td:last-child,
+.txn-table th:last-child {
+  text-align: right;
+}
+
+.txn-table tfoot th {
+  text-align: left;
+}
+
+.spend-actions {
+  margin: 0 1rem 0.75rem;
+}
+
+.ledger-scroll {
+  overflow-x: auto;
+}
+
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.ledger-table th,
+.ledger-table td {
+  padding: 0.4rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid #eee;
+  vertical-align: middle;
+}
+
+.ledger-table td:nth-child(5),
+.ledger-table th:nth-child(5),
+.ledger-table td:nth-child(6),
+.ledger-table th:nth-child(6) {
+  text-align: right;
+}
+
+.ledger-table .settlement-row {
+  background: #f7f7fb;
+}
+
+.ledger-table input,
+.ledger-table select {
+  width: 100%;
+  min-width: 6rem;
+  box-sizing: border-box;
+}
+
+.cell-edit,
+.sort-button {
+  all: unset;
+  cursor: pointer;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.sort-button {
+  font-weight: 600;
+}
+
+.cell-edit:focus-visible,
+.sort-button:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+
+.cell-edit:hover {
+  text-decoration: underline dotted;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .col-optional {
+    display: none;
+  }
+}
+
+.txn-body {
+  padding: 1rem;
+}

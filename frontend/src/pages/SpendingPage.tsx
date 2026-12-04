@@ -2,7 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import type { Expense, Group } from "../domain/types";
 import { formatCents } from "../domain/money";
-import { categoryByMonth, categoryByYear, previousMonth, totalThrough } from "../domain/categoryMonths";
+import {
+  categoryByMonth,
+  categoryByYear,
+  previousMonth,
+  totalThrough,
+  transactionsFor,
+  type GroupBy,
+} from "../domain/categoryMonths";
+import { TransactionsDialog } from "../components/TransactionsDialog";
 import { StackedMonthChart } from "../components/StackedMonthChart";
 import { categoryColors } from "../domain/categoryColors";
 import { expenseService } from "../services";
@@ -30,7 +38,9 @@ export function SpendingPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [view, setView] = useState<"year" | "month">("year");
   const [index, setIndex] = useState(0);
+  const [groupBy, setGroupBy] = useState<GroupBy>("category");
   const [openCategory, setOpenCategory] = useState<string | null>(null);
+  const [txnKey, setTxnKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!groupId || !user) return;
@@ -58,7 +68,8 @@ export function SpendingPage() {
   }
 
   const byYear = view === "year";
-  const months = byYear ? categoryByYear(expenses) : categoryByMonth(expenses);
+  const byCategory = groupBy === "category";
+  const months = byYear ? categoryByYear(expenses, groupBy) : categoryByMonth(expenses, groupBy);
   const at = Math.min(index, Math.max(months.length - 1, 0));
   const current = months[at];
   const today = todayParts();
@@ -95,11 +106,19 @@ export function SpendingPage() {
     setView(next);
     setIndex(0);
     setOpenCategory(null);
+    setTxnKey(null);
+  }
+
+  function switchGroupBy(next: GroupBy) {
+    setGroupBy(next);
+    setOpenCategory(null);
+    setTxnKey(null);
   }
 
   function go(next: number) {
     setIndex(next);
     setOpenCategory(null);
+    setTxnKey(null);
   }
 
   return (
@@ -115,6 +134,15 @@ export function SpendingPage() {
         </button>
         <button type="button" className={byYear ? "secondary" : ""} aria-pressed={!byYear} onClick={() => switchView("month")}>
           Month
+        </button>
+      </div>
+
+      <div className="view-toggle" role="group" aria-label="Break down by">
+        <button type="button" className={byCategory ? "" : "secondary"} aria-pressed={byCategory} onClick={() => switchGroupBy("category")}>
+          Category
+        </button>
+        <button type="button" className={byCategory ? "secondary" : ""} aria-pressed={!byCategory} onClick={() => switchGroupBy("merchant")}>
+          Merchant
         </button>
       </div>
 
@@ -155,29 +183,31 @@ export function SpendingPage() {
             )}
           </div>
 
-          <StackedMonthChart
-            year={chartYear}
-            months={allMonths.filter((m) => m.month.startsWith(chartYear))}
-            yearCategories={yearCategories}
-            selectedMonth={byYear ? undefined : current.month}
-            onSelectMonth={(month) => {
-              setView("month");
-              setIndex(allMonths.findIndex((m) => m.month === month));
-              setOpenCategory(null);
-            }}
-          />
+          {byCategory && (
+            <StackedMonthChart
+              year={chartYear}
+              months={allMonths.filter((m) => m.month.startsWith(chartYear))}
+              yearCategories={yearCategories}
+              selectedMonth={byYear ? undefined : current.month}
+              onSelectMonth={(month) => {
+                setView("month");
+                setIndex(allMonths.findIndex((m) => m.month === month));
+                setOpenCategory(null);
+              }}
+            />
+          )}
 
           <ul className="list">
             {current.categories.map((c) => {
-              const open = openCategory === c.category;
+              const open = openCategory === c.key;
               const share = percent(c.totalCents, current.totalCents);
               return (
-                <li key={c.category} className="spend-row">
+                <li key={c.key} className="spend-row">
                   <button
                     type="button"
                     className="spend-summary"
                     aria-expanded={open}
-                    onClick={() => setOpenCategory(open ? null : c.category)}
+                    onClick={() => setOpenCategory(open ? null : c.key)}
                   >
                     <span className="spend-head">
                       <span>{c.category}</span>
@@ -186,9 +216,16 @@ export function SpendingPage() {
                       </span>
                     </span>
                     <span className="spend-bar" aria-hidden="true">
-                      <span className="spend-bar-fill" style={{ width: `${share}%`, background: colors.get(c.category.trim().toLowerCase()) }} />
+                      <span className="spend-bar-fill" style={{ width: `${share}%`, background: byCategory ? colors.get(c.category.trim().toLowerCase()) : undefined }} />
                     </span>
                   </button>
+                  {open && (
+                    <div className="spend-actions">
+                      <button type="button" className="secondary" onClick={() => setTxnKey(c.key)}>
+                        View transactions
+                      </button>
+                    </div>
+                  )}
                   {open && (
                     <table className="spend-members">
                       <thead>
@@ -214,6 +251,16 @@ export function SpendingPage() {
             })}
           </ul>
         </>
+      )}
+
+      {txnKey !== null && current && current.categories.some((c) => c.key === txnKey) && (
+        <TransactionsDialog
+          title={current.categories.find((c) => c.key === txnKey)?.category ?? ""}
+          subtitle={periodLabel}
+          expenses={transactionsFor(expenses, groupBy, current.month, txnKey)}
+          members={group.members}
+          onClose={() => setTxnKey(null)}
+        />
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoryByMonth, categoryByYear, categoryOptions, previousMonth, resolveCategory, totalThrough, UNCATEGORISED } from "./categoryMonths";
+import { categoryByMonth, categoryByYear, categoryOptions, previousMonth, resolveCategory, transactionsFor, totalThrough, UNCATEGORISED } from "./categoryMonths";
 import type { Expense } from "./types";
 
 function exp(date: string, amountCents: number, category: string | null, payerId = "a", splits = [
@@ -123,5 +123,60 @@ describe("resolveCategory", () => {
   });
   it("returns null for blank input", () => {
     expect(resolveCategory("   ", ["Groceries"])).toBeNull();
+  });
+});
+
+describe("merchant grouping and transactionsFor", () => {
+  const e = (id: string, date: string, description: string, cents: number, category: string | null = null): Expense => ({
+    id,
+    groupId: "g",
+    description,
+    amountCents: cents,
+    payerId: "a",
+    date,
+    splitMethod: "equal",
+    splits: [{ memberId: "a", amountCents: cents }],
+    createdByUserId: "a",
+    category,
+  });
+  const list = [
+    e("1", "2026-03-02", "STARBUCKS  #12", 500, "Coffee"),
+    e("2", "2026-03-09", "starbucks #12", 700, "coffee "),
+    e("3", "2026-03-09", "Rent", 100000),
+    e("4", "2026-04-01", "starbucks #12", 300, "Coffee"),
+  ];
+
+  it("groups merchant variants together in a month", () => {
+    const march = categoryByMonth(list, "merchant").find((m) => m.month === "2026-03")!;
+    const sb = march.categories.find((c) => c.key === "starbucks #12")!;
+    expect(sb.totalCents).toBe(1200);
+    // Whitespace collapsed; a tie goes to the first spelling seen.
+    expect(sb.category).toBe("STARBUCKS #12");
+    const april = categoryByMonth(list, "merchant").find((m) => m.month === "2026-04")!;
+    expect(april.categories[0].category).toBe("starbucks #12");
+    const year = categoryByYear(list, "merchant")[0];
+    expect(year.categories.find((c) => c.key === "starbucks #12")!.category).toBe("starbucks #12");
+    expect(march.categories).toHaveLength(2);
+  });
+
+  it("transactionsFor rows sum to the bucket total, newest first", () => {
+    const march = categoryByMonth(list, "category").find((m) => m.month === "2026-03")!;
+    const coffee = march.categories.find((c) => c.key === "coffee")!;
+    const rows = transactionsFor(list, "category", "2026-03", coffee.key);
+    expect(rows.map((r) => r.id)).toEqual(["2", "1"]);
+    expect(rows.reduce((t, r) => t + r.amountCents, 0)).toBe(coffee.totalCents);
+  });
+
+  it("merchant transactions sum to the merchant total", () => {
+    const march = categoryByMonth(list, "merchant").find((m) => m.month === "2026-03")!;
+    for (const c of march.categories) {
+      const rows = transactionsFor(list, "merchant", "2026-03", c.key);
+      expect(rows.reduce((t, r) => t + r.amountCents, 0)).toBe(c.totalCents);
+    }
+  });
+
+  it("works for a whole year and for uncategorised", () => {
+    expect(transactionsFor(list, "merchant", "2026", "starbucks #12").map((r) => r.id)).toEqual(["4", "2", "1"]);
+    expect(transactionsFor(list, "category", "2026-03", "").map((r) => r.id)).toEqual(["3"]);
   });
 });
