@@ -130,7 +130,8 @@ paths:
       tags: [auth]
       operationId: logout
       summary: Log out
-      description: Maps to `ExpenseServiceApi.logout`. Invalidates the session used to call it, if any, and always clears the cookie. Idempotent: `204` even when the session already expired.
+      description: >
+        Maps to `ExpenseServiceApi.logout`. Invalidates the session used to call it, if any, and always clears the cookie. Idempotent: `204` even when the session already expired.
       security: []
       responses:
         "204":
