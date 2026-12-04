@@ -120,13 +120,13 @@ export function GroupPage() {
         }}
       />
 
-      <div className="section-header">
-        <h2>Expenses</h2>
-        <Link to={`/group/${group.id}/add`} className="button-link">
-          + Add expense
-        </Link>
-      </div>
       <LedgerTable
+        title="Expenses"
+        action={
+          <Link to={`/group/${group.id}/add`} className="button-link">
+            + Add expense
+          </Link>
+        }
         entries={ledger}
         members={group.members}
         currentUserId={user.id}

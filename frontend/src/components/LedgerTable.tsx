@@ -5,7 +5,45 @@ import { formatCents, parseDollarsToCents } from "../domain/money";
 import { buildExpenseUpdate, type ExpensePatch } from "../domain/inlineEdit";
 import { filterLedger, sortLedger, type SortDir, type SortKey } from "../domain/ledgerTable";
 import type { AddExpenseInput } from "../services";
-import { ActionsMenu } from "./ActionsMenu";
+import { pageOf, pageWindow } from "../domain/pagination";
+
+const PAGE_SIZE = 10;
+
+const icon = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+
+function SearchIcon() {
+  return (
+    <svg {...icon}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  );
+}
+function EditIcon() {
+  return (
+    <svg {...icon}>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
+function TrashIcon() {
+  return (
+    <svg {...icon}>
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M19 6l-1 14H6L5 6" />
+    </svg>
+  );
+}
+function SortIcon() {
+  return (
+    <svg {...icon} width={14} height={14}>
+      <path d="m8 9 4-4 4 4" />
+      <path d="m8 15 4 4 4-4" />
+    </svg>
+  );
+}
 
 type Field = "description" | "category" | "date" | "payerId" | "amountCents";
 
@@ -23,6 +61,8 @@ const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
  * in place (see buildExpenseUpdate) open the full form instead.
  */
 export function LedgerTable({
+  title,
+  action,
   entries,
   members,
   currentUserId,
@@ -34,6 +74,9 @@ export function LedgerTable({
   onDeleteExpense,
   onDeleteSettlement,
 }: {
+  title: string;
+  /** Primary button shown top right (e.g. "Add expense"). */
+  action?: ReactNode;
   entries: LedgerEntry[];
   members: Member[];
   currentUserId: string;
@@ -49,6 +92,7 @@ export function LedgerTable({
   const [sortKey, setSortKey] = useState<SortKey>("date");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [filter, setFilter] = useState("");
+  const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<{ id: string; field: Field } | null>(null);
   const [draft, setDraft] = useState("");
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
@@ -60,9 +104,13 @@ export function LedgerTable({
   const names = new Map(members.map((m) => [m.id, m.displayName]));
   const myMemberId = members.find((m) => m.userId === currentUserId)?.id;
   const rows = sortLedger(filterLedger(entries, filter, names), sortKey, sortDir, names);
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageRows = pageOf(rows, currentPage, PAGE_SIZE);
   const visibleTotal = rows.reduce((t, r) => t + (r.kind === "expense" ? r.expense.amountCents : 0), 0);
 
   function sortBy(key: SortKey) {
+    setPage(1);
     if (key === sortKey) setSortDir(sortDir === "asc" ? "desc" : "asc");
     else {
       setSortKey(key);
@@ -209,18 +257,17 @@ export function LedgerTable({
       <tr key={`s-${s.id}`} className="settlement-row">
         <td>{s.date}</td>
         <td>
-          <span className="meta">Settlement · </span>
-          {names.get(s.fromMemberId) ?? "Unknown"} paid {names.get(s.toMemberId) ?? "Unknown"}
-          {s.method ? <span className="meta"> · {s.method}</span> : null}
+          {names.get(s.fromMemberId) ?? "Unknown"} paid {names.get(s.toMemberId) ?? "Unknown"}{" "}
+          <span className="pill pill-settlement">Settlement{s.method ? ` · ${s.method}` : ""}</span>
         </td>
         <td className="col-optional" />
         <td>{names.get(s.fromMemberId) ?? "Unknown"}</td>
         <td>{formatCents(s.amountCents)}</td>
         <td className="col-optional">—</td>
-        <td>
+        <td className="col-actions">
           {s.createdByUserId === currentUserId && (
-            <button type="button" className="secondary" onClick={() => onDeleteSettlement(s.id)}>
-              Remove
+            <button type="button" className="icon-button danger" aria-label="Remove settlement" onClick={() => onDeleteSettlement(s.id)}>
+              <TrashIcon />
             </button>
           )}
         </td>
@@ -229,16 +276,26 @@ export function LedgerTable({
   }
 
   return (
-    <div>
-      <div className="field">
-        <label htmlFor="ledger-filter">Filter</label>
-        <input
-          id="ledger-filter"
-          type="search"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Description, category or person"
-        />
+    <div className="ledger-card">
+      <div className="ledger-title">
+        <h2>{title}</h2>
+      </div>
+      <div className="ledger-toolbar">
+        <label className="ledger-search">
+          <SearchIcon />
+          <span className="visually-hidden">Filter</span>
+          <input
+            id="ledger-filter"
+            type="search"
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search"
+          />
+        </label>
+        {action}
       </div>
       <datalist id="ledger-categories">
         {categories.map((c) => (
@@ -262,7 +319,9 @@ export function LedgerTable({
                   >
                     <button type="button" className="sort-button" onClick={() => sortBy(c.key)}>
                       {c.label}
-                      {sortKey === c.key && <span aria-hidden="true">{sortDir === "asc" ? " ▲" : " ▼"}</span>}
+                      <span className={sortKey === c.key ? "sort-icon active" : "sort-icon"} aria-hidden="true">
+                        <SortIcon />
+                      </span>
                     </button>
                   </th>
                 ))}
@@ -275,7 +334,7 @@ export function LedgerTable({
               </tr>
             </thead>
             <tbody>
-              {rows.map((entry) => {
+              {pageRows.map((entry) => {
                 if (entry.kind === "settlement") return settlementRow(entry.settlement);
                 const e = entry.expense;
                 if (formExpenseId === e.id) {
@@ -297,7 +356,7 @@ export function LedgerTable({
                       "description",
                       e.recurringId ? (
                         <>
-                          {e.description} <span className="meta" title="Recurring">↻</span>
+                          {e.description} <span className="pill pill-recurring" title="Recurring">↻ Recurring</span>
                         </>
                       ) : (
                         e.description
@@ -305,12 +364,28 @@ export function LedgerTable({
                       "description",
                       mine
                     )}
-                    {cell(e, "category", e.category ?? "", "category", mine, "col-optional")}
+                    {cell(e, "category", e.category ? <span className="pill">{e.category}</span> : "", "category", mine, "col-optional")}
                     {cell(e, "payerId", names.get(e.payerId) ?? "Unknown", "payer", mine)}
                     {cell(e, "amountCents", formatCents(e.amountCents), "amount", mine)}
                     <td className="col-optional">{myMemberId ? formatCents(share) : "—"}</td>
-                    <td>
-                      {mine && <ActionsMenu onEdit={() => onOpenForm(e.id)} onDelete={() => onDeleteExpense(e.id)} />}
+                    <td className="col-actions">
+                      {mine && (
+                        <>
+                          <button type="button" className="icon-button" aria-label={`Edit ${e.description}`} onClick={() => onOpenForm(e.id)}>
+                            <EditIcon />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button danger"
+                            aria-label={`Delete ${e.description}`}
+                            onClick={() => {
+                              if (window.confirm(`Delete "${e.description}"?`)) onDeleteExpense(e.id);
+                            }}
+                          >
+                            <TrashIcon />
+                          </button>
+                        </>
+                      )}
                       {rowError?.id === e.id && (
                         <div role="alert" className="error">
                           {rowError.message}
@@ -335,6 +410,36 @@ export function LedgerTable({
             </tfoot>
           </table>
         </div>
+      )}
+
+      {totalPages > 1 && (
+        <nav className="pager" aria-label="Pages">
+          <button type="button" className="pager-step" aria-label="Previous page" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>
+            ‹
+          </button>
+          <span className="pager-pages">
+            {pageWindow(currentPage, totalPages).map((p, i) =>
+              p === "…" ? (
+                <span key={`gap-${i}`} className="pager-gap" aria-hidden="true">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={p}
+                  type="button"
+                  className={p === currentPage ? "pager-page current" : "pager-page"}
+                  aria-current={p === currentPage ? "page" : undefined}
+                  onClick={() => setPage(p)}
+                >
+                  {p}
+                </button>
+              )
+            )}
+          </span>
+          <button type="button" className="pager-step" aria-label="Next page" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>
+            ›
+          </button>
+        </nav>
       )}
     </div>
   );
