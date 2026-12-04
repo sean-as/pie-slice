@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.auth import get_current_user, require_group_membership, require_members
 from app.domain import SplitValidationError, resolve_splits
-from app.models import Expense, ExpenseInput, Group, Split
+from app.models import Expense, ExpenseInput, Group, RecurringExpense, RecurringFromExpenseInput, Split
 from app.store import StoredUser, new_id, store
 
 router = APIRouter(prefix="/groups/{group_id}/expenses", tags=["expenses"])
@@ -101,3 +103,41 @@ def delete_expense(
     existing = _find_or_404(group.id, expense_id)
     _require_creator(existing, current_user)
     store.delete_expense(group.id, expense_id)
+
+
+@router.post("/{expense_id}/recurring", response_model=RecurringExpense, status_code=status.HTTP_201_CREATED)
+def make_recurring(
+    expense_id: str,
+    body: RecurringFromExpenseInput,
+    group: Group = Depends(require_group_membership),
+    current_user: StoredUser = Depends(get_current_user),
+) -> RecurringExpense:
+    """Copies the expense into a template; the expense itself stays as occurrence 0."""
+    expense = _find_or_404(group.id, expense_id)
+    _require_creator(expense, current_user)
+    if expense.recurring_id is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This expense is already recurring.")
+    if body.end_date is not None and body.end_date < expense.date:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The end date is before the start date.")
+    require_members(group, [expense.payer_id, *[s.member_id for s in expense.splits]])
+
+    template = RecurringExpense(
+        id=new_id(),
+        group_id=group.id,
+        description=expense.description,
+        amount_cents=expense.amount_cents,
+        payer_id=expense.payer_id,
+        split_method=expense.split_method,
+        splits=expense.splits,
+        category=expense.category,
+        frequency=body.frequency,
+        start_date=expense.date,
+        end_date=body.end_date,
+        active=True,
+        needs_attention=False,
+        created_by_user_id=current_user.id,
+    )
+    store.add_recurring(template, start_date=expense.date, periods_done=1)
+    store.link_expense_to_recurring(group.id, expense.id, template.id)
+    store.generate_due_expenses(date.today(), group_id=group.id)
+    return store.find_recurring(group.id, template.id)  # type: ignore[return-value]

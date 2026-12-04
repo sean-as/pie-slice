@@ -52,8 +52,8 @@ def _adopt_legacy_database(connection: Connection, cfg: Config) -> None:
     if MigrationContext.configure(connection).get_current_revision() is not None:
         return  # already managed by Alembic
 
-    # Only valid while the models still equal the baseline; adoption exists for
-    # databases that predate Alembic, which can only be at the baseline.
+    # Only the baseline tables are created here, so this stays correct as the
+    # models grow: later changes are ordinary migrations applied after the stamp.
     missing = sorted(BASELINE_TABLES - tables)
     if missing:
         Base.metadata.create_all(connection, tables=[Base.metadata.tables[n] for n in missing])

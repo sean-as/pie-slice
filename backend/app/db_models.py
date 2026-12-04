@@ -83,6 +83,8 @@ class ExpenseRow(Base):
     created_by_user_id: Mapped[str] = mapped_column(String(36))
     #: Free text, optional. Set from a mapped CSV column or typed by hand.
     category: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    #: Set on expenses generated from a recurring template; cleared if the template is deleted.
+    recurring_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
     splits: Mapped[list["ExpenseSplitRow"]] = relationship(
         back_populates="expense", cascade="all, delete-orphan", order_by="ExpenseSplitRow.pk"
@@ -206,3 +208,45 @@ class SettlementRow(Base):
     date: Mapped[date_type]
     method: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_by_user_id: Mapped[str] = mapped_column(String(36))
+
+
+class RecurringExpenseRow(Base):
+    """
+    A template that generates ordinary expenses on a schedule. Occurrence n
+    falls on `start_date` + n periods (computed from the anchor, so a
+    monthly template on the 31st returns to the 31st after a short month);
+    `periods_done` is how many have been generated. Splits are stored as
+    final cents, so a template is a fixed amount.
+    """
+
+    __tablename__ = "recurring_expenses"
+
+    pk: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String(36), unique=True, index=True)
+    group_id: Mapped[str] = mapped_column(String(36), ForeignKey("groups.id"), index=True)
+    description: Mapped[str] = mapped_column(String(500))
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    payer_id: Mapped[str] = mapped_column(String(36))
+    split_method: Mapped[str] = mapped_column(String(20))
+    category: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    frequency: Mapped[str] = mapped_column(String(10))
+    start_date: Mapped[date_type]
+    end_date: Mapped[date_type | None] = mapped_column(nullable=True)
+    periods_done: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    #: Set when a payer/split member left the group; generation skips it until it is edited.
+    needs_attention: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by_user_id: Mapped[str] = mapped_column(String(36))
+
+    splits: Mapped[list["RecurringSplitRow"]] = relationship(
+        cascade="all, delete-orphan", order_by="RecurringSplitRow.pk"
+    )
+
+
+class RecurringSplitRow(Base):
+    __tablename__ = "recurring_expense_splits"
+
+    pk: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    recurring_id: Mapped[str] = mapped_column(String(36), ForeignKey("recurring_expenses.id"), index=True)
+    member_id: Mapped[str] = mapped_column(String(36))
+    amount_cents: Mapped[int] = mapped_column(Integer)

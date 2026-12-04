@@ -165,6 +165,61 @@ class Expense(ApiModel):
     splits: list[Split]
     created_by_user_id: str = Field(alias="createdByUserId")
     category: str | None = None
+    #: Set when a recurring template generated this expense.
+    recurring_id: str | None = Field(default=None, alias="recurringId")
+
+
+# ---------------------------------------------------------------------------
+# Recurring expenses
+# ---------------------------------------------------------------------------
+
+Frequency = Literal["weekly", "monthly", "yearly"]
+
+
+class RecurringFromExpenseInput(ApiModel):
+    """Turn an existing expense into a template; its date is occurrence 0."""
+
+    frequency: Frequency
+    end_date: date_type | None = Field(default=None, alias="endDate")
+
+
+class RecurringCreateInput(ExpenseInput):
+    """A new template; `date` is the first occurrence."""
+
+    frequency: Frequency
+    end_date: date_type | None = Field(default=None, alias="endDate")
+
+
+class RecurringUpdateInput(ApiModel):
+    """Edits apply to future occurrences only. The schedule's start date is fixed."""
+
+    description: str
+    amount_cents: int = Field(gt=0, alias="amountCents")
+    payer_id: str = Field(alias="payerId")
+    split_method: SplitMethod = Field(alias="splitMethod")
+    split_input: SplitInput = Field(alias="splitInput", discriminator="method")
+    category: str | None = Field(default=None, max_length=100)
+    frequency: Frequency
+    end_date: date_type | None = Field(default=None, alias="endDate")
+    active: bool = True
+
+
+class RecurringExpense(ApiModel):
+    id: str
+    group_id: str = Field(alias="groupId")
+    description: str
+    amount_cents: int = Field(alias="amountCents")
+    payer_id: str = Field(alias="payerId")
+    split_method: SplitMethod = Field(alias="splitMethod")
+    splits: list[Split]
+    category: str | None = None
+    frequency: Frequency
+    start_date: date_type = Field(alias="startDate")
+    end_date: date_type | None = Field(default=None, alias="endDate")
+    next_due: date_type | None = Field(default=None, alias="nextDue")
+    active: bool
+    needs_attention: bool = Field(alias="needsAttention")
+    created_by_user_id: str = Field(alias="createdByUserId")
 
 
 # ---------------------------------------------------------------------------

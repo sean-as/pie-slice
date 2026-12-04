@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, status
@@ -12,8 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from app import db_models  # noqa: F401  (registers tables on Base.metadata)
 from app.auth import allowed_origins
 from app.migrate import upgrade_to_head
-from app.routers import auth, balances, expenses, groups, imports, settlements
-from app.store import seed
+from app.routers import auth, balances, expenses, groups, imports, recurring, settlements
+from app.store import seed, store
 
 # Schema is managed by Alembic (migrations/); this is `alembic upgrade head`.
 upgrade_to_head()
@@ -25,7 +28,29 @@ def _env_flag(name: str, default: bool = False) -> bool:
 # /docs is on for local dev; set DOCS_ENABLED=false to hide it when deployed.
 _docs = _env_flag("DOCS_ENABLED", True)
 
+async def _generate_recurring_forever() -> None:
+    """Creates due recurring expenses at startup and then hourly (single worker, so no locking)."""
+    while True:
+        try:
+            created = await asyncio.to_thread(store.generate_due_expenses, date.today())
+            if created:
+                logger.info("Generated %d recurring expense(s)", created)
+        except Exception:  # never let a bad template stop the loop
+            logger.exception("Recurring expense generation failed")
+        await asyncio.sleep(3600)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = asyncio.create_task(_generate_recurring_forever())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     docs_url="/docs" if _docs else None,
     redoc_url="/redoc" if _docs else None,
     openapi_url="/openapi.json" if _docs else None,
@@ -94,6 +119,7 @@ api.include_router(expenses.router)
 api.include_router(settlements.router)
 api.include_router(balances.router)
 api.include_router(imports.router)
+api.include_router(recurring.router)
 app.include_router(api)
 
 def mount_frontend(target: FastAPI, static: Path) -> None:

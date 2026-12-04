@@ -491,6 +491,147 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /groups/{groupId}/expenses/{expenseId}/recurring:
+    post:
+      tags: [recurring]
+      operationId: makeExpenseRecurring
+      summary: Make an expense recurring
+      description: >
+        Copies the expense into a template. The expense stays as the first
+        occurrence; later ones are generated automatically (at startup and
+        hourly). **Creator-only.** 409 if it is already recurring.
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - $ref: "#/components/parameters/ExpenseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecurringFromExpenseInput"
+      responses:
+        "201":
+          description: Template created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecurringExpense"
+        "400":
+          description: End date before the expense's date.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/NotCreator"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The expense is already recurring.
+
+  /groups/{groupId}/recurring:
+    get:
+      tags: [recurring]
+      operationId: listRecurring
+      summary: List the group's recurring expenses
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "200":
+          description: Templates, oldest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RecurringExpense"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [recurring]
+      operationId: createRecurring
+      summary: Create a recurring expense
+      description: >
+        `date` is the first occurrence. Occurrences that are already due
+        (a back-dated start) are generated immediately, at most the newest 12.
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecurringCreateInput"
+      responses:
+        "201":
+          description: Template created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecurringExpense"
+        "400":
+          $ref: "#/components/responses/SplitValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /groups/{groupId}/recurring/{recurringId}:
+    put:
+      tags: [recurring]
+      operationId: updateRecurring
+      summary: Edit, pause or resume a recurring expense
+      description: >
+        Applies to future occurrences only; generated expenses are untouched.
+        `active: false` pauses; resuming skips what was missed while paused.
+        Changing `frequency` restarts the schedule at the next due date.
+        **Creator-only.**
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - $ref: "#/components/parameters/RecurringId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecurringUpdateInput"
+      responses:
+        "200":
+          description: Template updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecurringExpense"
+        "400":
+          $ref: "#/components/responses/SplitValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/NotCreator"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [recurring]
+      operationId: deleteRecurring
+      summary: Delete a recurring expense
+      description: Expenses it already generated are kept. **Creator-only.**
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+        - $ref: "#/components/parameters/RecurringId"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/NotCreator"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /groups/{groupId}/settlements:
     get:
       tags: [settlements]
@@ -877,6 +1018,13 @@ components:
       schema:
         type: string
         format: uuid
+    RecurringId:
+      name: recurringId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     SettlementId:
       name: settlementId
       in: path
@@ -1221,6 +1369,101 @@ components:
             Optional free text. Blank or whitespace-only is stored as null.
             Set by hand or from a mapped CSV category column.
 
+    Frequency:
+      type: string
+      enum: [weekly, monthly, yearly]
+    RecurringFromExpenseInput:
+      type: object
+      required: [frequency]
+      properties:
+        frequency:
+          $ref: "#/components/schemas/Frequency"
+        endDate:
+          type: [string, "null"]
+          format: date
+    RecurringCreateInput:
+      allOf:
+        - $ref: "#/components/schemas/ExpenseInput"
+        - type: object
+          required: [frequency]
+          properties:
+            frequency:
+              $ref: "#/components/schemas/Frequency"
+            endDate:
+              type: [string, "null"]
+              format: date
+    RecurringUpdateInput:
+      type: object
+      required: [description, amountCents, payerId, splitMethod, splitInput, frequency]
+      properties:
+        description:
+          type: string
+        amountCents:
+          type: integer
+          minimum: 1
+        payerId:
+          type: string
+          format: uuid
+        splitMethod:
+          $ref: "#/components/schemas/SplitMethod"
+        splitInput:
+          type: object
+          description: Same shapes as ExpenseInput.splitInput.
+        category:
+          type: [string, "null"]
+        frequency:
+          $ref: "#/components/schemas/Frequency"
+        endDate:
+          type: [string, "null"]
+          format: date
+        active:
+          type: boolean
+          default: true
+    RecurringExpense:
+      type: object
+      required: [id, groupId, description, amountCents, payerId, splitMethod, splits, frequency, startDate, active, needsAttention, createdByUserId]
+      properties:
+        id:
+          type: string
+          format: uuid
+        groupId:
+          type: string
+          format: uuid
+        description:
+          type: string
+        amountCents:
+          type: integer
+        payerId:
+          type: string
+          format: uuid
+        splitMethod:
+          $ref: "#/components/schemas/SplitMethod"
+        splits:
+          type: array
+          items:
+            $ref: "#/components/schemas/Split"
+        category:
+          type: [string, "null"]
+        frequency:
+          $ref: "#/components/schemas/Frequency"
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: [string, "null"]
+          format: date
+        nextDue:
+          type: [string, "null"]
+          format: date
+          description: Null when paused or finished.
+        active:
+          type: boolean
+        needsAttention:
+          type: boolean
+          description: A payer or split member is no longer in the group; generation is skipped until edited.
+        createdByUserId:
+          type: string
+          format: uuid
     Expense:
       type: object
       required: [id, groupId, description, amountCents, payerId, date, splitMethod, splits, createdByUserId]
@@ -1254,6 +1497,10 @@ components:
         category:
           type: [string, "null"]
           description: Optional free text; null when unset.
+        recurringId:
+          type: [string, "null"]
+          format: uuid
+          description: Set when a recurring template generated this expense (or it was made recurring).
 
     SettlementInput:
       description: Request body shared by create (POST) and full-replacement update (PUT). Matches AddSettlementInput / UpdateSettlementInput in services/types.ts.

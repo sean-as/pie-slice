@@ -32,12 +32,15 @@ from app.db_models import (
     MemberRow,
     PendingImportItemRow,
     PendingImportRow,
+    RecurringExpenseRow,
+    RecurringSplitRow,
     RememberedMerchantRow,
     SettlementRow,
     TokenRow,
     UserRow,
 )
-from app.models import ColumnMapping, Expense, Group, Member, Settlement, Split, User
+from app.models import ColumnMapping, Expense, Group, Member, RecurringExpense, Settlement, Split, User
+from app.recurring import add_periods, due_dates
 
 
 def new_id() -> str:
@@ -108,6 +111,28 @@ def _expense_row_to_pydantic(row: ExpenseRow) -> Expense:
         splits=[Split(member_id=s.member_id, amount_cents=s.amount_cents) for s in row.splits],
         created_by_user_id=row.created_by_user_id,
         category=row.category,
+        recurring_id=row.recurring_id,
+    )
+
+
+def _recurring_row_to_pydantic(row: RecurringExpenseRow) -> RecurringExpense:
+    next_due = add_periods(row.start_date, row.periods_done, row.frequency)
+    return RecurringExpense(
+        id=row.id,
+        group_id=row.group_id,
+        description=row.description,
+        amount_cents=row.amount_cents,
+        payer_id=row.payer_id,
+        split_method=row.split_method,
+        splits=[Split(member_id=x.member_id, amount_cents=x.amount_cents) for x in row.splits],
+        category=row.category,
+        frequency=row.frequency,
+        start_date=row.start_date,
+        end_date=row.end_date,
+        next_due=next_due if row.active and (row.end_date is None or next_due <= row.end_date) else None,
+        active=row.active,
+        needs_attention=row.needs_attention,
+        created_by_user_id=row.created_by_user_id,
     )
 
 
@@ -257,7 +282,20 @@ class Store:
                     (SettlementRow.from_member_id == member_id) | (SettlementRow.to_member_id == member_id),
                 )
             ).first()
-            return any(x is not None for x in (as_payer, as_split, as_settlement))
+            as_template_payer = session.execute(
+                select(RecurringExpenseRow.pk).where(
+                    RecurringExpenseRow.group_id == group_id, RecurringExpenseRow.payer_id == member_id
+                )
+            ).first()
+            as_template_split = session.execute(
+                select(RecurringSplitRow.pk)
+                .join(RecurringExpenseRow, RecurringExpenseRow.id == RecurringSplitRow.recurring_id)
+                .where(RecurringExpenseRow.group_id == group_id, RecurringSplitRow.member_id == member_id)
+            ).first()
+            return any(
+                x is not None
+                for x in (as_payer, as_split, as_settlement, as_template_payer, as_template_split)
+            )
 
     def remove_member(self, group_id: str, member_id: str) -> Group:
         with SessionLocal() as session:
@@ -307,6 +345,7 @@ class Store:
                 split_method=expense.split_method,
                 created_by_user_id=expense.created_by_user_id,
                 category=expense.category,
+                recurring_id=expense.recurring_id,
             )
             row.splits = [
                 ExpenseSplitRow(member_id=s.member_id, amount_cents=s.amount_cents) for s in expense.splits
@@ -347,6 +386,147 @@ class Store:
             if row is not None:
                 session.delete(row)
                 session.commit()
+
+    # ---- recurring expenses ----
+
+    def list_recurring(self, group_id: str) -> list[RecurringExpense]:
+        with SessionLocal() as session:
+            rows = session.scalars(
+                select(RecurringExpenseRow).where(RecurringExpenseRow.group_id == group_id).order_by(RecurringExpenseRow.pk)
+            ).all()
+            return [_recurring_row_to_pydantic(r) for r in rows]
+
+    def find_recurring(self, group_id: str, recurring_id: str) -> RecurringExpense | None:
+        with SessionLocal() as session:
+            row = self._recurring_row(session, group_id, recurring_id)
+            return _recurring_row_to_pydantic(row) if row else None
+
+    @staticmethod
+    def _recurring_row(session: Session, group_id: str, recurring_id: str) -> RecurringExpenseRow | None:
+        return session.execute(
+            select(RecurringExpenseRow).where(
+                RecurringExpenseRow.group_id == group_id, RecurringExpenseRow.id == recurring_id
+            )
+        ).scalar_one_or_none()
+
+    def add_recurring(self, template: RecurringExpense, start_date, periods_done: int = 0) -> None:
+        with SessionLocal() as session:
+            row = RecurringExpenseRow(
+                id=template.id,
+                group_id=template.group_id,
+                description=template.description,
+                amount_cents=template.amount_cents,
+                payer_id=template.payer_id,
+                split_method=template.split_method,
+                category=template.category,
+                frequency=template.frequency,
+                start_date=start_date,
+                end_date=template.end_date,
+                periods_done=periods_done,
+                active=template.active,
+                needs_attention=False,
+                created_by_user_id=template.created_by_user_id,
+            )
+            row.splits = [RecurringSplitRow(member_id=x.member_id, amount_cents=x.amount_cents) for x in template.splits]
+            session.add(row)
+            session.commit()
+
+    def link_expense_to_recurring(self, group_id: str, expense_id: str, recurring_id: str) -> None:
+        with SessionLocal() as session:
+            row = session.execute(
+                select(ExpenseRow).where(ExpenseRow.group_id == group_id, ExpenseRow.id == expense_id)
+            ).scalar_one_or_none()
+            if row is not None:
+                row.recurring_id = recurring_id
+                session.commit()
+
+    def update_recurring(self, group_id: str, recurring_id: str, updated: RecurringExpense, today) -> None:
+        """
+        Applies edits to future occurrences. A changed frequency restarts the
+        schedule at the next due date; resuming a paused template skips what
+        was missed while it was paused rather than back-filling it.
+        """
+        with SessionLocal() as session:
+            row = self._recurring_row(session, group_id, recurring_id)
+            if row is None:
+                return
+            next_due = add_periods(row.start_date, row.periods_done, row.frequency)
+            if updated.frequency != row.frequency:
+                row.start_date, row.periods_done, row.frequency = next_due, 0, updated.frequency
+            row.description = updated.description
+            row.amount_cents = updated.amount_cents
+            row.payer_id = updated.payer_id
+            row.split_method = updated.split_method
+            row.category = updated.category
+            row.end_date = updated.end_date
+            row.needs_attention = False
+            row.splits = [RecurringSplitRow(member_id=x.member_id, amount_cents=x.amount_cents) for x in updated.splits]
+            if updated.active and not row.active:
+                while add_periods(row.start_date, row.periods_done, row.frequency) < today:
+                    row.periods_done += 1
+            row.active = updated.active
+            session.commit()
+
+    def delete_recurring(self, group_id: str, recurring_id: str) -> None:
+        """Removes the template; expenses it already generated stay, detached."""
+        with SessionLocal() as session:
+            row = self._recurring_row(session, group_id, recurring_id)
+            if row is None:
+                return
+            for expense in session.scalars(select(ExpenseRow).where(ExpenseRow.recurring_id == recurring_id)):
+                expense.recurring_id = None
+            session.delete(row)
+            session.commit()
+
+    def generate_due_expenses(self, today, group_id: str | None = None) -> int:
+        """
+        Creates the expenses due on or before `today` for active templates
+        (all groups, or one) and returns how many. Each template is handled
+        in its own transaction that both inserts the expenses and advances
+        `periods_done`, so a crash or a second run can never double-create.
+        A template naming a member who left the group is flagged and skipped.
+        """
+        created = 0
+        with SessionLocal() as session:
+            query = select(RecurringExpenseRow).where(RecurringExpenseRow.active.is_(True))
+            if group_id is not None:
+                query = query.where(RecurringExpenseRow.group_id == group_id)
+            for template in session.scalars(query).all():
+                members = set(session.scalars(select(MemberRow.id).where(MemberRow.group_id == template.group_id)))
+                needed = {template.payer_id} | {x.member_id for x in template.splits}
+                if not needed <= members:
+                    template.needs_attention = True
+                    session.commit()
+                    continue
+                dates, periods_done = due_dates(
+                    template.start_date, template.frequency, template.periods_done, today, template.end_date
+                )
+                for day in dates:
+                    expense = ExpenseRow(
+                        id=new_id(),
+                        group_id=template.group_id,
+                        description=template.description,
+                        amount_cents=template.amount_cents,
+                        payer_id=template.payer_id,
+                        date=day,
+                        split_method=template.split_method,
+                        created_by_user_id=template.created_by_user_id,
+                        category=template.category,
+                        recurring_id=template.id,
+                    )
+                    expense.splits = [
+                        ExpenseSplitRow(member_id=x.member_id, amount_cents=x.amount_cents) for x in template.splits
+                    ]
+                    session.add(expense)
+                template.periods_done = periods_done
+                template.needs_attention = False
+                if template.end_date is not None and add_periods(
+                    template.start_date, periods_done, template.frequency
+                ) > template.end_date:
+                    template.active = False
+                session.commit()
+                created += len(dates)
+        return created
 
     # ---- settlements ----
 
