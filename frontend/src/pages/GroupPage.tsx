@@ -5,6 +5,7 @@ import { formatCents } from "../domain/money";
 import { expenseService } from "../services";
 import { ExpenseForm } from "../components/ExpenseForm";
 import { mergeLedger } from "../domain/ledger";
+import { categoryOptions } from "../domain/categoryMonths";
 import { BalancesView } from "../components/BalancesView";
 import { ActionsMenu } from "../components/ActionsMenu";
 import { useCurrentUser } from "../hooks/useCurrentUser";
@@ -140,6 +141,7 @@ export function GroupPage() {
             <li key={`e-${exp.id}`}>
               <ExpenseForm
                 members={group.members}
+                categories={categoryOptions(expenses)}
                 initial={exp}
                 onCancel={() => setEditingExpenseId(null)}
                 onSubmit={async (input) => {

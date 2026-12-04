@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoryByMonth, categoryByYear, previousMonth, totalThrough, UNCATEGORISED } from "./categoryMonths";
+import { categoryByMonth, categoryByYear, categoryOptions, previousMonth, resolveCategory, totalThrough, UNCATEGORISED } from "./categoryMonths";
 import type { Expense } from "./types";
 
 function exp(date: string, amountCents: number, category: string | null, payerId = "a", splits = [
@@ -94,5 +94,34 @@ describe("totalThrough", () => {
     const e = [exp("2025-03-01", 100, null), exp("2025-03-02", 200, null), exp("2026-01-01", 400, null)];
     expect(totalThrough(e, "2025", "03-01")).toBe(100);
     expect(totalThrough(e, "2025", "12-31")).toBe(300);
+  });
+});
+
+describe("categoryOptions", () => {
+  const mk = (category: string | null) => ({ category }) as Expense;
+
+  it("dedupes case and whitespace variants, keeping the most common spelling", () => {
+    const list = categoryOptions([mk("groceries"), mk("Groceries"), mk("Groceries "), mk("Rent")]);
+    expect(list).toEqual(["Groceries", "Rent"]);
+  });
+
+  it("ignores empty and null categories and sorts alphabetically", () => {
+    expect(categoryOptions([mk(null), mk(""), mk("  "), mk("utilities"), mk("Fun")])).toEqual(["Fun", "utilities"]);
+  });
+
+  it("returns an empty list when nothing is categorised", () => {
+    expect(categoryOptions([])).toEqual([]);
+  });
+});
+
+describe("resolveCategory", () => {
+  it("reuses the existing spelling for a case variant", () => {
+    expect(resolveCategory(" groceries ", ["Groceries", "Rent"])).toBe("Groceries");
+  });
+  it("keeps a genuinely new name, trimmed", () => {
+    expect(resolveCategory("  Pets ", ["Groceries"])).toBe("Pets");
+  });
+  it("returns null for blank input", () => {
+    expect(resolveCategory("   ", ["Groceries"])).toBeNull();
   });
 });

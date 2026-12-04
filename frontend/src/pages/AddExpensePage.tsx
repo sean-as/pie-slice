@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
-import type { Group } from "../domain/types";
+import type { Expense, Group } from "../domain/types";
 import { expenseService } from "../services";
 import { ExpenseForm } from "../components/ExpenseForm";
 import { CsvImportPanel } from "../components/CsvImportPanel";
+import { categoryOptions } from "../domain/categoryMonths";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 
 /** Where expenses get added: by hand, or in bulk from a CSV statement. */
@@ -12,11 +13,13 @@ export function AddExpensePage() {
   const { groupId } = useParams<{ groupId: string }>();
   const navigate = useNavigate();
   const [group, setGroup] = useState<Group | null | undefined>(undefined);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
   const [mode, setMode] = useState<"manual" | "csv">("manual");
 
   useEffect(() => {
     if (!groupId || !user) return;
     expenseService.getGroup(groupId).then(setGroup);
+    expenseService.listExpenses(groupId).then(setExpenses).catch(() => setExpenses([]));
   }, [groupId, user]);
 
   if (userLoading || group === undefined) return <p>Loading…</p>;
@@ -50,6 +53,7 @@ export function AddExpensePage() {
       {mode === "manual" ? (
         <ExpenseForm
           members={group.members}
+          categories={categoryOptions(expenses)}
           onCancel={() => navigate(back)}
           onSubmit={async (input) => {
             await expenseService.addExpense(group.id, input);

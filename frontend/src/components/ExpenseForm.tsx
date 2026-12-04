@@ -2,6 +2,10 @@ import { useState } from "react";
 import type { Expense, Member, SplitMethod } from "../domain/types";
 import { parseDollarsToCents, formatCents } from "../domain/money";
 import type { AddExpenseInput } from "../services";
+import { resolveCategory } from "../domain/categoryMonths";
+
+// Option values: "" = none, "cat:<name>" = an existing category, NEW_CATEGORY = the add-new entry.
+const NEW_CATEGORY = "new";
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
@@ -10,16 +14,24 @@ function todayIso(): string {
 export function ExpenseForm({
   members,
   initial,
+  categories = [],
   onSubmit,
   onCancel,
 }: {
   members: Member[];
   initial?: Expense;
+  /** Categories already used in this group, offered in the dropdown. */
+  categories?: string[];
   onSubmit: (input: AddExpenseInput) => Promise<void>;
   onCancel?: () => void;
 }) {
   const [description, setDescription] = useState(initial?.description ?? "");
-  const [category, setCategory] = useState(initial?.category ?? "");
+  // Keep the expense's own spelling when editing; it is added to the list below if missing.
+  const initialCategory = (initial?.category ?? "").trim();
+  const [category, setCategory] = useState(initialCategory);
+  const [newCategory, setNewCategory] = useState(false);
+  const categoryChoices =
+    initialCategory && !categories.includes(initialCategory) ? [...categories, initialCategory] : categories;
   const [amount, setAmount] = useState(initial ? (initial.amountCents / 100).toFixed(2) : "");
   const [payerId, setPayerId] = useState(initial?.payerId ?? members[0]?.id ?? "");
   const [date, setDate] = useState(initial?.date ?? todayIso());
@@ -49,6 +61,11 @@ export function ExpenseForm({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+
+    if (newCategory && !category.trim()) {
+      setError("Enter a name for the new category, or choose No category.");
+      return;
+    }
 
     const amountCents = parseDollarsToCents(amount);
     if (amountCents === null || amountCents <= 0) {
@@ -109,7 +126,7 @@ export function ExpenseForm({
         date,
         splitMethod,
         splitInput,
-        category: category.trim() || null,
+        category: resolveCategory(category, categories),
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the expense.");
@@ -132,15 +149,41 @@ export function ExpenseForm({
       </div>
 
       <div className="field">
-        <label htmlFor="expense-category">Category (optional)</label>
-        <input
+        <label id="expense-category-label" htmlFor="expense-category">Category (optional)</label>
+        <select
           id="expense-category"
-          type="text"
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          placeholder="Utilities"
-          maxLength={100}
-        />
+          value={newCategory ? NEW_CATEGORY : category ? `cat:${category}` : ""}
+          onChange={(e) => {
+            if (e.target.value === NEW_CATEGORY) {
+              setNewCategory(true);
+              setCategory("");
+            } else {
+              setNewCategory(false);
+              setCategory(e.target.value.replace(/^cat:/, ""));
+            }
+          }}
+        >
+          <option value="">No category</option>
+          {categoryChoices.map((c) => (
+            <option key={c} value={`cat:${c}`}>
+              {c}
+            </option>
+          ))}
+          <option value={NEW_CATEGORY}>+ New category…</option>
+        </select>
+        {newCategory && (
+          <input
+            id="expense-new-category"
+            type="text"
+            aria-label="New category name"
+            aria-describedby="expense-category-label"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            placeholder="Utilities"
+            maxLength={100}
+            autoFocus
+          />
+        )}
       </div>
 
       <div className="field">
