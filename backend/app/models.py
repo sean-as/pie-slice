@@ -16,6 +16,11 @@ from typing import Literal, Union
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
+# Dates outside this range are never real and would overflow schedule arithmetic.
+MIN_DATE = date_type(1900, 1, 1)
+MAX_DATE = date_type(2200, 12, 31)
+
+
 class ApiModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -148,7 +153,7 @@ class ExpenseInput(ApiModel):
     description: str
     amount_cents: int = Field(gt=0, alias="amountCents")
     payer_id: str = Field(alias="payerId")
-    date: date_type
+    date: date_type = Field(ge=MIN_DATE, le=MAX_DATE)
     split_method: SplitMethod = Field(alias="splitMethod")
     split_input: SplitInput = Field(alias="splitInput", discriminator="method")
     category: str | None = Field(default=None, max_length=100)
@@ -180,14 +185,14 @@ class RecurringFromExpenseInput(ApiModel):
     """Turn an existing expense into a template; its date is occurrence 0."""
 
     frequency: Frequency
-    end_date: date_type | None = Field(default=None, alias="endDate")
+    end_date: date_type | None = Field(default=None, alias="endDate", ge=MIN_DATE, le=MAX_DATE)
 
 
 class RecurringCreateInput(ExpenseInput):
     """A new template; `date` is the first occurrence."""
 
     frequency: Frequency
-    end_date: date_type | None = Field(default=None, alias="endDate")
+    end_date: date_type | None = Field(default=None, alias="endDate", ge=MIN_DATE, le=MAX_DATE)
 
 
 class RecurringUpdateInput(ApiModel):
@@ -200,7 +205,7 @@ class RecurringUpdateInput(ApiModel):
     split_input: SplitInput = Field(alias="splitInput", discriminator="method")
     category: str | None = Field(default=None, max_length=100)
     frequency: Frequency
-    end_date: date_type | None = Field(default=None, alias="endDate")
+    end_date: date_type | None = Field(default=None, alias="endDate", ge=MIN_DATE, le=MAX_DATE)
     active: bool = True
 
 
@@ -215,7 +220,7 @@ class RecurringExpense(ApiModel):
     category: str | None = None
     frequency: Frequency
     start_date: date_type = Field(alias="startDate")
-    end_date: date_type | None = Field(default=None, alias="endDate")
+    end_date: date_type | None = Field(default=None, alias="endDate", ge=MIN_DATE, le=MAX_DATE)
     next_due: date_type | None = Field(default=None, alias="nextDue")
     active: bool
     needs_attention: bool = Field(alias="needsAttention")

@@ -216,3 +216,36 @@ class TestRemovedMember:
             f"/api/groups/{g['group']['id']}/members/{g['carol_member']['id']}", headers=g["alice_headers"]
         )
         assert r.status_code == 409
+
+
+class TestRobustness:
+    def test_overflowing_schedules_are_never_due_instead_of_crashing(self):
+        assert add_periods(date(2200, 12, 31), 10**7, "yearly") == date.max
+        assert add_periods(date(2200, 12, 31), 10**9, "weekly") == date.max
+
+    def test_unreasonable_dates_are_rejected(self, client, group_with_members):
+        g = group_with_members
+        url = f"/api/groups/{g['group']['id']}/recurring"
+        assert client.post(url, json=_body(g, date="9999-12-31"), headers=g["alice_headers"]).status_code == 422
+        assert client.post(url, json=_body(g, endDate="9999-12-31"), headers=g["alice_headers"]).status_code == 422
+
+    def test_one_failing_template_does_not_block_the_others(self, client, group_with_members, monkeypatch):
+        g = group_with_members
+        for name in ("Rent", "Internet"):
+            client.post(
+                f"/api/groups/{g['group']['id']}/recurring",
+                json=_body(g, description=name, date=(date.today() + timedelta(days=2)).isoformat()),
+                headers=g["alice_headers"],
+            )
+        real = store._generate_one
+        seen = []
+
+        def flaky(template_id, today):
+            seen.append(template_id)
+            if len(seen) == 1:
+                raise RuntimeError("boom")
+            return real(template_id, today)
+
+        monkeypatch.setattr(store, "_generate_one", flaky)
+        assert store.generate_due_expenses(date.today() + timedelta(days=3)) == 1
+        assert len(seen) == 2

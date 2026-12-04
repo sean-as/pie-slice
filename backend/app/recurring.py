@@ -19,6 +19,15 @@ def add_periods(anchor: date, n: int, frequency: str) -> date:
     taken from the anchor, so a template anchored on the 31st lands on the
     last day of short months and returns to the 31st afterwards.
     """
+    try:
+        return _add_periods(anchor, n, frequency)
+    except (OverflowError, ValueError):
+        if frequency not in ("weekly", "monthly", "yearly"):
+            raise
+        return date.max  # past year 9999: effectively never due
+
+
+def _add_periods(anchor: date, n: int, frequency: str) -> date:
     if frequency == "weekly":
         return anchor + timedelta(days=7 * n)
     if frequency == "monthly":

@@ -137,7 +137,7 @@ def make_recurring(
         needs_attention=False,
         created_by_user_id=current_user.id,
     )
-    store.add_recurring(template, start_date=expense.date, periods_done=1)
-    store.link_expense_to_recurring(group.id, expense.id, template.id)
+    if not store.make_expense_recurring(template, expense.id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This expense is already recurring.")
     store.generate_due_expenses(date.today(), group_id=group.id)
     return store.find_recurring(group.id, template.id)  # type: ignore[return-value]

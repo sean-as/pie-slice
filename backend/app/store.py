@@ -19,7 +19,9 @@ from dataclasses import dataclass
 from datetime import date as date_type
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+import logging
+
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.db import Base, SessionLocal, engine
@@ -41,6 +43,9 @@ from app.db_models import (
 )
 from app.models import ColumnMapping, Expense, Group, Member, RecurringExpense, Settlement, Split, User
 from app.recurring import add_periods, due_dates
+
+
+logger = logging.getLogger("pieslice")
 
 
 def new_id() -> str:
@@ -431,15 +436,6 @@ class Store:
             session.add(row)
             session.commit()
 
-    def link_expense_to_recurring(self, group_id: str, expense_id: str, recurring_id: str) -> None:
-        with SessionLocal() as session:
-            row = session.execute(
-                select(ExpenseRow).where(ExpenseRow.group_id == group_id, ExpenseRow.id == expense_id)
-            ).scalar_one_or_none()
-            if row is not None:
-                row.recurring_id = recurring_id
-                session.commit()
-
     def update_recurring(self, group_id: str, recurring_id: str, updated: RecurringExpense, today) -> None:
         """
         Applies edits to future occurrences. A changed frequency restarts the
@@ -481,52 +477,118 @@ class Store:
     def generate_due_expenses(self, today, group_id: str | None = None) -> int:
         """
         Creates the expenses due on or before `today` for active templates
-        (all groups, or one) and returns how many. Each template is handled
-        in its own transaction that both inserts the expenses and advances
-        `periods_done`, so a crash or a second run can never double-create.
-        A template naming a member who left the group is flagged and skipped.
+        (all groups, or one) and returns how many.
+
+        Each template is handled in its own transaction on a fresh read. It
+        inserts the occurrences and advances `periods_done` with a
+        compare-and-set (`WHERE periods_done = <value read>`), so two runs
+        overlapping (the hourly loop and a request) can never both create the
+        same occurrence: the loser's update matches no row and rolls back.
+        One failing template is logged and skipped, never blocking the rest.
         """
-        created = 0
         with SessionLocal() as session:
-            query = select(RecurringExpenseRow).where(RecurringExpenseRow.active.is_(True))
+            query = select(RecurringExpenseRow.id).where(RecurringExpenseRow.active.is_(True))
             if group_id is not None:
                 query = query.where(RecurringExpenseRow.group_id == group_id)
-            for template in session.scalars(query).all():
-                members = set(session.scalars(select(MemberRow.id).where(MemberRow.group_id == template.group_id)))
-                needed = {template.payer_id} | {x.member_id for x in template.splits}
-                if not needed <= members:
-                    template.needs_attention = True
-                    session.commit()
-                    continue
-                dates, periods_done = due_dates(
-                    template.start_date, template.frequency, template.periods_done, today, template.end_date
-                )
-                for day in dates:
-                    expense = ExpenseRow(
-                        id=new_id(),
-                        group_id=template.group_id,
-                        description=template.description,
-                        amount_cents=template.amount_cents,
-                        payer_id=template.payer_id,
-                        date=day,
-                        split_method=template.split_method,
-                        created_by_user_id=template.created_by_user_id,
-                        category=template.category,
-                        recurring_id=template.id,
-                    )
-                    expense.splits = [
-                        ExpenseSplitRow(member_id=x.member_id, amount_cents=x.amount_cents) for x in template.splits
-                    ]
-                    session.add(expense)
-                template.periods_done = periods_done
-                template.needs_attention = False
-                if template.end_date is not None and add_periods(
-                    template.start_date, periods_done, template.frequency
-                ) > template.end_date:
-                    template.active = False
-                session.commit()
-                created += len(dates)
+            template_ids = list(session.scalars(query))
+
+        created = 0
+        for template_id in template_ids:
+            try:
+                created += self._generate_one(template_id, today)
+            except Exception:  # database busy, bad data, ...: try again next run
+                logger.exception("Generating recurring expense %s failed", template_id)
         return created
+
+    @staticmethod
+    def _generate_one(template_id: str, today) -> int:
+        with SessionLocal() as session:
+            template = session.execute(
+                select(RecurringExpenseRow).where(RecurringExpenseRow.id == template_id)
+            ).scalar_one_or_none()
+            if template is None or not template.active:
+                return 0
+            members = set(session.scalars(select(MemberRow.id).where(MemberRow.group_id == template.group_id)))
+            needed = {template.payer_id} | {x.member_id for x in template.splits}
+            if not needed <= members:
+                template.needs_attention = True
+                session.commit()
+                return 0
+            dates, periods_done = due_dates(
+                template.start_date, template.frequency, template.periods_done, today, template.end_date
+            )
+            if periods_done == template.periods_done:
+                return 0
+            ended = template.end_date is not None and add_periods(
+                template.start_date, periods_done, template.frequency
+            ) > template.end_date
+            advanced = session.execute(
+                update(RecurringExpenseRow)
+                .where(RecurringExpenseRow.id == template_id, RecurringExpenseRow.periods_done == template.periods_done)
+                .values(periods_done=periods_done, needs_attention=False, active=not ended)
+            )
+            if advanced.rowcount != 1:
+                session.rollback()  # another run got there first
+                return 0
+            for day in dates:
+                expense = ExpenseRow(
+                    id=new_id(),
+                    group_id=template.group_id,
+                    description=template.description,
+                    amount_cents=template.amount_cents,
+                    payer_id=template.payer_id,
+                    date=day,
+                    split_method=template.split_method,
+                    created_by_user_id=template.created_by_user_id,
+                    category=template.category,
+                    recurring_id=template.id,
+                )
+                expense.splits = [
+                    ExpenseSplitRow(member_id=x.member_id, amount_cents=x.amount_cents) for x in template.splits
+                ]
+                session.add(expense)
+            session.commit()
+            return len(dates)
+
+    def make_expense_recurring(self, template: RecurringExpense, expense_id: str) -> bool:
+        """
+        Links the expense to a new template and stores the template, in one
+        transaction. False if the expense is missing or already recurring
+        (the link is a compare-and-set, so concurrent requests can't both win).
+        """
+        with SessionLocal() as session:
+            linked = session.execute(
+                update(ExpenseRow)
+                .where(
+                    ExpenseRow.id == expense_id,
+                    ExpenseRow.group_id == template.group_id,
+                    ExpenseRow.recurring_id.is_(None),
+                )
+                .values(recurring_id=template.id)
+            )
+            if linked.rowcount != 1:
+                session.rollback()
+                return False
+            row = RecurringExpenseRow(
+                id=template.id,
+                group_id=template.group_id,
+                description=template.description,
+                amount_cents=template.amount_cents,
+                payer_id=template.payer_id,
+                split_method=template.split_method,
+                category=template.category,
+                frequency=template.frequency,
+                start_date=template.start_date,
+                end_date=template.end_date,
+                periods_done=1,  # the expense itself is occurrence 0
+                active=True,
+                needs_attention=False,
+                created_by_user_id=template.created_by_user_id,
+            )
+            row.splits = [RecurringSplitRow(member_id=x.member_id, amount_cents=x.amount_cents) for x in template.splits]
+            session.add(row)
+            session.commit()
+            return True
 
     # ---- settlements ----
 

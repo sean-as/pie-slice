@@ -483,7 +483,16 @@ the spending page so the same breakdown and popup work grouped by merchant.
 - **Tests:** merchant variants ("STARBUCKS  #12" vs "starbucks #12") group
   together; popup total equals the row total in both modes.
 
-### Recurring expenses
+### Recurring expenses (implemented, with these deviations from the plan below)
+Idempotence uses a compare-and-set on the template's `periods_done` in the
+same transaction as the inserted expenses, not a unique `(recurring_id,
+date)` index (that would break editing a generated expense's date). Members
+named by a template cannot be removed from the group, so the
+"needs attention" flag is a safety net that normal use does not reach.
+Dates are bounded to 1900–2200. The server's clock (UTC) decides "today".
+Not done: backup/restore test with templates; no UI to edit a template's
+amount or split (delete and recreate it); `createRecurring` has no UI.
+
 Rent, subscriptions and utilities are re-entered by hand every month. Let a
 user mark an expense as recurring, or create a recurring one from scratch.
 
