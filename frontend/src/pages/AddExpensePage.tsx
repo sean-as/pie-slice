@@ -55,8 +55,9 @@ export function AddExpensePage() {
           members={group.members}
           categories={categoryOptions(expenses)}
           onCancel={() => navigate(back)}
-          onSubmit={async (input) => {
-            await expenseService.addExpense(group.id, input);
+          onSubmit={async (input, repeat) => {
+            const created = await expenseService.addExpense(group.id, input);
+            if (repeat) await expenseService.makeExpenseRecurring(group.id, created.id, repeat);
             navigate(back);
           }}
         />

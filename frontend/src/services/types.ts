@@ -3,8 +3,10 @@ import type {
   ColumnMapping,
   Expense,
   FileShape,
+  Frequency,
   Group,
   ImportPreview,
+  RecurringExpense,
   Settlement,
   SplitMethod,
   User,
@@ -51,6 +53,15 @@ export type AddExpenseInput = {
 };
 
 export type UpdateExpenseInput = AddExpenseInput;
+
+/** How an expense repeats; used when making one recurring. */
+export type RepeatInput = { frequency: Frequency; endDate?: string | null };
+
+export type UpdateRecurringInput = Omit<AddExpenseInput, "date"> & {
+  frequency: Frequency;
+  endDate?: string | null;
+  active: boolean;
+};
 
 export type AddSettlementInput = {
   fromMemberId: string;
@@ -103,6 +114,14 @@ export interface ExpenseServiceApi {
   updateExpense(groupId: string, expenseId: string, input: UpdateExpenseInput): Promise<Expense>;
   /** Throws if the current user did not create this expense. */
   deleteExpense(groupId: string, expenseId: string): Promise<void>;
+
+  listRecurring(groupId: string): Promise<RecurringExpense[]>;
+  /** The expense stays as the first occurrence; later ones are generated server-side. */
+  makeExpenseRecurring(groupId: string, expenseId: string, repeat: RepeatInput): Promise<RecurringExpense>;
+  /** Future occurrences only. `active: false` pauses. Throws unless you created it. */
+  updateRecurring(groupId: string, recurringId: string, input: UpdateRecurringInput): Promise<RecurringExpense>;
+  /** Generated expenses are kept. Throws unless you created it. */
+  deleteRecurring(groupId: string, recurringId: string): Promise<void>;
 
   listSettlements(groupId: string): Promise<Settlement[]>;
   addSettlement(groupId: string, input: AddSettlementInput): Promise<Settlement>;

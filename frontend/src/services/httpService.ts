@@ -5,6 +5,7 @@ import type {
   FileShape,
   Group,
   ImportPreview,
+  RecurringExpense,
   Settlement,
   User,
 } from "../domain/types";
@@ -14,7 +15,9 @@ import type {
   CreateGroupInput,
   ExpenseServiceApi,
   LoginInput,
+  RepeatInput,
   SignupInput,
+  UpdateRecurringInput,
   UpdateExpenseInput,
   UpdateGroupInput,
   UpdateSettlementInput,
@@ -179,6 +182,28 @@ export class HttpExpenseService implements ExpenseServiceApi {
 
   async deleteExpense(groupId: string, expenseId: string): Promise<void> {
     await request<void>(`/groups/${groupId}/expenses/${expenseId}`, { method: "DELETE" });
+  }
+
+  async listRecurring(groupId: string): Promise<RecurringExpense[]> {
+    return request<RecurringExpense[]>(`/groups/${groupId}/recurring`);
+  }
+
+  async makeExpenseRecurring(groupId: string, expenseId: string, repeat: RepeatInput): Promise<RecurringExpense> {
+    return request<RecurringExpense>(`/groups/${groupId}/expenses/${expenseId}/recurring`, {
+      method: "POST",
+      body: JSON.stringify(repeat),
+    });
+  }
+
+  async updateRecurring(groupId: string, recurringId: string, input: UpdateRecurringInput): Promise<RecurringExpense> {
+    return request<RecurringExpense>(`/groups/${groupId}/recurring/${recurringId}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async deleteRecurring(groupId: string, recurringId: string): Promise<void> {
+    await request<void>(`/groups/${groupId}/recurring/${recurringId}`, { method: "DELETE" });
   }
 
   async listSettlements(groupId: string): Promise<Settlement[]> {

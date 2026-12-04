@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
-import type { BalancesResult, Expense, Group, Settlement } from "../domain/types";
+import type { BalancesResult, Expense, Group, RecurringExpense, Settlement } from "../domain/types";
 import { expenseService } from "../services";
 import { ExpenseForm } from "../components/ExpenseForm";
 import { mergeLedger } from "../domain/ledger";
 import { categoryOptions } from "../domain/categoryMonths";
 import { BalancesView } from "../components/BalancesView";
 import { LedgerTable } from "../components/LedgerTable";
+import { RecurringPanel } from "../components/RecurringPanel";
+import { withActive } from "../domain/recurring";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 
 export function GroupPage() {
@@ -16,21 +18,24 @@ export function GroupPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [balances, setBalances] = useState<BalancesResult | null>(null);
+  const [recurring, setRecurring] = useState<RecurringExpense[]>([]);
 
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!groupId || !user) return;
-    const [g, exps, settles, bals] = await Promise.all([
+    const [g, exps, settles, bals, recs] = await Promise.all([
       expenseService.getGroup(groupId),
       expenseService.listExpenses(groupId).catch(() => []),
       expenseService.listSettlements(groupId).catch(() => []),
       expenseService.getBalances(groupId).catch(() => null),
+      expenseService.listRecurring(groupId).catch(() => []),
     ]);
     setGroup(g);
     setExpenses(exps);
     setSettlements(settles);
     setBalances(bals);
+    setRecurring(recs);
   }, [groupId, user]);
 
   useEffect(() => {
@@ -101,6 +106,20 @@ export function GroupPage() {
         />
       )}
 
+      <RecurringPanel
+        items={recurring}
+        members={group.members}
+        currentUserId={user.id}
+        onSetActive={async (item, active) => {
+          await expenseService.updateRecurring(groupId!, item.id, withActive(item, active));
+          await refresh();
+        }}
+        onDelete={async (item) => {
+          await expenseService.deleteRecurring(groupId!, item.id);
+          await refresh();
+        }}
+      />
+
       <div className="section-header">
         <h2>Expenses</h2>
         <Link to={`/group/${group.id}/add`} className="button-link">
@@ -119,8 +138,9 @@ export function GroupPage() {
             categories={categoryOptions(expenses)}
             initial={exp}
             onCancel={() => setEditingExpenseId(null)}
-            onSubmit={async (input) => {
+            onSubmit={async (input, repeat) => {
               await expenseService.updateExpense(groupId!, exp.id, input);
+              if (repeat) await expenseService.makeExpenseRecurring(groupId!, exp.id, repeat);
               setEditingExpenseId(null);
               await refresh();
             }}

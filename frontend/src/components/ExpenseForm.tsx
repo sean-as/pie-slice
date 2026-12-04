@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { Expense, Member, SplitMethod } from "../domain/types";
 import { parseDollarsToCents, formatCents } from "../domain/money";
-import type { AddExpenseInput } from "../services";
+import type { AddExpenseInput, RepeatInput } from "../services";
+import type { Frequency } from "../domain/types";
+import { FREQUENCY_LABEL } from "../domain/recurring";
 import { resolveCategory } from "../domain/categoryMonths";
 
 // Option values: "" = none, "cat:<name>" = an existing category, NEW_CATEGORY = the add-new entry.
@@ -22,7 +24,8 @@ export function ExpenseForm({
   initial?: Expense;
   /** Categories already used in this group, offered in the dropdown. */
   categories?: string[];
-  onSubmit: (input: AddExpenseInput) => Promise<void>;
+  /** `repeat` is set when the user chose to make this expense recurring. */
+  onSubmit: (input: AddExpenseInput, repeat?: RepeatInput) => Promise<void>;
   onCancel?: () => void;
 }) {
   const [description, setDescription] = useState(initial?.description ?? "");
@@ -46,6 +49,10 @@ export function ExpenseForm({
     }
     return {};
   });
+  // Offered unless this expense is already part of a recurring series.
+  const canRepeat = !initial?.recurringId;
+  const [repeat, setRepeat] = useState<Frequency | "">("");
+  const [repeatEnd, setRepeatEnd] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -117,9 +124,15 @@ export function ExpenseForm({
       splitInput = { method: "shares", shares };
     }
 
+    if (repeat && repeatEnd && repeatEnd < date) {
+      setError("The repeat end date is before the expense date.");
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await onSubmit({
+      await onSubmit(
+        {
         description: description.trim() || "Expense",
         amountCents,
         payerId,
@@ -127,7 +140,9 @@ export function ExpenseForm({
         splitMethod,
         splitInput,
         category: resolveCategory(category, categories),
-      });
+        },
+        repeat ? { frequency: repeat, endDate: repeatEnd || null } : undefined
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the expense.");
     } finally {
@@ -213,6 +228,27 @@ export function ExpenseForm({
         <label htmlFor="expense-date">Date</label>
         <input id="expense-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
       </div>
+
+      {canRepeat && (
+        <div className="field">
+          <label htmlFor="expense-repeat">Repeats</label>
+          <select id="expense-repeat" value={repeat} onChange={(e) => setRepeat(e.target.value as Frequency | "")}>
+            <option value="">Does not repeat</option>
+            {(Object.keys(FREQUENCY_LABEL) as Frequency[]).map((f) => (
+              <option key={f} value={f}>
+                {FREQUENCY_LABEL[f]}
+              </option>
+            ))}
+          </select>
+          {repeat && (
+            <>
+              <label htmlFor="expense-repeat-end">Stop after (optional)</label>
+              <input id="expense-repeat-end" type="date" value={repeatEnd} onChange={(e) => setRepeatEnd(e.target.value)} />
+              <p className="meta">The amount and split stay fixed. Later ones are added automatically.</p>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="field">
         <label htmlFor="expense-split-method">Split method</label>

@@ -1,6 +1,7 @@
 import type {
   ColumnMapping,
   Expense,
+  RecurringExpense,
   FileShape,
   Group,
   ImportPreview,
@@ -368,6 +369,23 @@ export class MockExpenseService implements ExpenseServiceApi {
     db.expenses[groupId] = list;
     saveDb(db);
     return delay(updated);
+  }
+
+  // Recurring expenses need the server's scheduler; the no-backend mock has none.
+  async listRecurring(): Promise<RecurringExpense[]> {
+    return [];
+  }
+
+  async makeExpenseRecurring(): Promise<RecurringExpense> {
+    throw new Error("Recurring expenses need the real backend.");
+  }
+
+  async updateRecurring(): Promise<RecurringExpense> {
+    throw new Error("Recurring expenses need the real backend.");
+  }
+
+  async deleteRecurring(): Promise<void> {
+    throw new Error("Recurring expenses need the real backend.");
   }
 
   async deleteExpense(groupId: string, expenseId: string): Promise<void> {

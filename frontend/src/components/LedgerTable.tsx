@@ -292,7 +292,19 @@ export function LedgerTable({
                 return (
                   <tr key={`e-${e.id}`}>
                     {cell(e, "date", e.date, "date", mine)}
-                    {cell(e, "description", e.description, "description", mine)}
+                    {cell(
+                      e,
+                      "description",
+                      e.recurringId ? (
+                        <>
+                          {e.description} <span className="meta" title="Recurring">↻</span>
+                        </>
+                      ) : (
+                        e.description
+                      ),
+                      "description",
+                      mine
+                    )}
                     {cell(e, "category", e.category ?? "", "category", mine, "col-optional")}
                     {cell(e, "payerId", names.get(e.payerId) ?? "Unknown", "payer", mine)}
                     {cell(e, "amountCents", formatCents(e.amountCents), "amount", mine)}

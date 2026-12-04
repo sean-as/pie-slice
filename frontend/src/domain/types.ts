@@ -45,6 +45,30 @@ export type Expense = {
   createdByUserId: string;
   /** Optional free text: typed by hand or from a mapped CSV column. */
   category?: string | null;
+  /** Set when a recurring template generated this expense, or it was made recurring. */
+  recurringId?: string | null;
+};
+
+export type Frequency = "weekly" | "monthly" | "yearly";
+
+export type RecurringExpense = {
+  id: string;
+  groupId: string;
+  description: string;
+  amountCents: number;
+  payerId: string;
+  splitMethod: SplitMethod;
+  splits: Split[];
+  category?: string | null;
+  frequency: Frequency;
+  startDate: string;
+  endDate?: string | null;
+  /** Null when paused or finished. */
+  nextDue?: string | null;
+  active: boolean;
+  /** A payer or split member left the group; nothing is generated until it is edited. */
+  needsAttention: boolean;
+  createdByUserId: string;
 };
 
 export type Settlement = {
