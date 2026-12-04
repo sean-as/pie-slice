@@ -981,3 +981,39 @@ ul.list {
 .txn-body {
   padding: 1rem;
 }
+
+.modal {
+  width: min(560px, calc(100vw - 2rem));
+  max-height: calc(100vh - 3rem);
+  padding: 0;
+  border: 1px solid #ccc;
+  border-radius: 12px;
+  overflow: auto;
+}
+
+.modal::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.modal-body {
+  padding: 1.25rem;
+}
+
+.modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.modal-head h2 {
+  margin: 0;
+}
+
+button.button-link {
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

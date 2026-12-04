@@ -68,7 +68,7 @@ const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
 /**
  * The group ledger as a table: sortable columns, a filter box, and click-to-
  * edit cells on expenses you created. Changes that can't be made faithfully
- * in place (see buildExpenseUpdate) open the full form instead.
+ * in place (see buildExpenseUpdate) call onOpenForm, which the page shows as a dialog.
  */
 export function LedgerTable({
   title,
@@ -77,8 +77,6 @@ export function LedgerTable({
   members,
   currentUserId,
   categories,
-  formExpenseId,
-  renderForm,
   onSave,
   onOpenForm,
   onDeleteExpense,
@@ -91,9 +89,6 @@ export function LedgerTable({
   members: Member[];
   currentUserId: string;
   categories: string[];
-  /** Expense whose row is replaced by the full form, if any. */
-  formExpenseId: string | null;
-  renderForm: (expense: Expense) => ReactNode;
   onSave: (expenseId: string, input: AddExpenseInput) => Promise<void>;
   onOpenForm: (expenseId: string) => void;
   onDeleteExpense: (expenseId: string) => void;
@@ -368,13 +363,6 @@ export function LedgerTable({
               {pageRows.map((entry) => {
                 if (entry.kind === "settlement") return settlementRow(entry.settlement);
                 const e = entry.expense;
-                if (formExpenseId === e.id) {
-                  return (
-                    <tr key={`e-${e.id}`}>
-                      <td colSpan={7}>{renderForm(e)}</td>
-                    </tr>
-                  );
-                }
                 const mine = e.createdByUserId === currentUserId;
                 const share = myMemberId
                   ? e.splits.filter((s) => s.memberId === myMemberId).reduce((t, s) => t + s.amountCents, 0)

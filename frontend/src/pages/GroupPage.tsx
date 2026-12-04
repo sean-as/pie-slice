@@ -7,6 +7,8 @@ import { mergeLedger } from "../domain/ledger";
 import { categoryOptions } from "../domain/categoryMonths";
 import { BalancesView } from "../components/BalancesView";
 import { LedgerTable } from "../components/LedgerTable";
+import { Modal } from "../components/Modal";
+import { CsvImportPanel } from "../components/CsvImportPanel";
 import { RecurringPanel } from "../components/RecurringPanel";
 import { withActive } from "../domain/recurring";
 import { useCurrentUser } from "../hooks/useCurrentUser";
@@ -21,6 +23,8 @@ export function GroupPage() {
   const [recurring, setRecurring] = useState<RecurringExpense[]>([]);
 
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [addMode, setAddMode] = useState<"manual" | "csv">("manual");
 
   const refresh = useCallback(async () => {
     if (!groupId || !user) return;
@@ -75,6 +79,7 @@ export function GroupPage() {
 
   const ledger = mergeLedger(expenses, settlements);
   const memberCount = group.members.length;
+  const editingExpense = editingExpenseId ? expenses.find((e) => e.id === editingExpenseId) : undefined;
 
   return (
     <div>
@@ -123,29 +128,14 @@ export function GroupPage() {
       <LedgerTable
         title="Expenses"
         action={
-          <Link to={`/group/${group.id}/add`} className="button-link">
+          <button type="button" className="button-link" onClick={() => setAdding(true)}>
             + Add expense
-          </Link>
+          </button>
         }
         entries={ledger}
         members={group.members}
         currentUserId={user.id}
         categories={categoryOptions(expenses)}
-        formExpenseId={editingExpenseId}
-        renderForm={(exp) => (
-          <ExpenseForm
-            members={group.members}
-            categories={categoryOptions(expenses)}
-            initial={exp}
-            onCancel={() => setEditingExpenseId(null)}
-            onSubmit={async (input, repeat) => {
-              await expenseService.updateExpense(groupId!, exp.id, input);
-              if (repeat) await expenseService.makeExpenseRecurring(groupId!, exp.id, repeat);
-              setEditingExpenseId(null);
-              await refresh();
-            }}
-          />
-        )}
         onSave={async (expenseId, input) => {
           await expenseService.updateExpense(groupId!, expenseId, input);
           await refresh();
@@ -154,6 +144,51 @@ export function GroupPage() {
         onDeleteExpense={handleDeleteExpense}
         onDeleteSettlement={handleDeleteSettlement}
       />
+
+      {adding && (
+        <Modal title="Add expense" onClose={() => setAdding(false)}>
+          <div className="actions">
+            <button type="button" className={addMode === "manual" ? "" : "secondary"} onClick={() => setAddMode("manual")}>
+              Enter manually
+            </button>
+            <button type="button" className={addMode === "csv" ? "" : "secondary"} onClick={() => setAddMode("csv")}>
+              Import from CSV
+            </button>
+          </div>
+          {addMode === "manual" ? (
+            <ExpenseForm
+              members={group.members}
+              categories={categoryOptions(expenses)}
+              onCancel={() => setAdding(false)}
+              onSubmit={async (input, repeat) => {
+                const created = await expenseService.addExpense(groupId!, input);
+                if (repeat) await expenseService.makeExpenseRecurring(groupId!, created.id, repeat);
+                setAdding(false);
+                await refresh();
+              }}
+            />
+          ) : (
+            <CsvImportPanel groupId={group.id} onImported={refresh} />
+          )}
+        </Modal>
+      )}
+
+      {editingExpense && (
+        <Modal title="Edit expense" onClose={() => setEditingExpenseId(null)}>
+          <ExpenseForm
+            members={group.members}
+            categories={categoryOptions(expenses)}
+            initial={editingExpense}
+            onCancel={() => setEditingExpenseId(null)}
+            onSubmit={async (input, repeat) => {
+              await expenseService.updateExpense(groupId!, editingExpense.id, input);
+              if (repeat) await expenseService.makeExpenseRecurring(groupId!, editingExpense.id, repeat);
+              setEditingExpenseId(null);
+              await refresh();
+            }}
+          />
+        </Modal>
+      )}
     </div>
   );
 }
